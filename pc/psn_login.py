@@ -131,6 +131,40 @@ class LoginWindow:
                 time.sleep(0.3)
 
 
+def sign_in_webview(url: str, redirect_prefix: str, timeout: float = 600, stop=None, interval: float = 0.4) -> str:
+    """The sign-in in a window of the app's own web view (pywebview, Edge WebView2), while the app's GUI runs.
+
+    2026-11-27: Sony's sign-in refused the Edge window above ("Can't connect to the server") but accepted a normal Edge
+    tab; a browser started with a DevTools port looks automated to its bot check. The web view has no such port: the
+    redirect is read from the window's own address. Called from a worker thread (a GUI API call)."""
+    import threading
+
+    import webview
+
+    closed = threading.Event()
+    win = webview.create_window("PlayStation girişi", url, width=520, height=760, resizable=True)
+    win.events.closed += closed.set
+    end = time.monotonic() + timeout
+    try:
+        while time.monotonic() < end:
+            if closed.is_set() or (stop is not None and stop.is_set()):
+                raise LoginClosed()
+            try:
+                current = win.get_current_url() or ""
+            except Exception:
+                current = ""
+            if current.startswith(redirect_prefix):
+                return current
+            time.sleep(interval)
+        raise TimeoutError("PSN girişi zaman aşımına uğradı.")
+    finally:
+        if not closed.is_set():
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+
 def sign_in(url: str, redirect_prefix: str, timeout: float = 600, stop=None) -> str:
     """Opens the login window, returns the redirect address and closes the window again."""
     win = LoginWindow(url, redirect_prefix)

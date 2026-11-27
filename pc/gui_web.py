@@ -488,20 +488,35 @@ class Api:
         return status_dict(s)
 
     def psn_login(self) -> dict:
-        """The Sony sign-in in a small Edge window; the redirect is caught by itself."""
+        """The Sony sign-in in a window of the app's own web view; the redirect is caught by itself. (An Edge window
+        with a DevTools port was refused by Sony's bot check; see psn_login.sign_in_webview.)"""
         import ps5_direct as D
         import psn_login as L
 
-        if L.find_browser() is None:
-            return {"ok": False, "error": "Microsoft Edge bulunamadı."}
         self._login_stop.clear()
         try:
-            address = L.sign_in(D.login_url(), D._REDIRECT, stop=self._login_stop)
+            address = L.sign_in_webview(D.login_url(), D._REDIRECT, stop=self._login_stop)
             return {"ok": True, "name": D.add_account(address)}
         except L.LoginClosed:
             return {"ok": False, "error": "Giriş penceresi kapatıldı; yeniden dene."}
         except Exception as e:
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": f"{e}\n\nOlmazsa 'Tarayıcıyla giriş yap' yolunu dene."}
+
+    def psn_open_browser(self) -> dict:
+        """Fallback: Sony's sign-in in the user's own browser; the address it ends on is pasted (psn_paste)."""
+        import ps5_direct as D
+
+        webbrowser.open(D.login_url())
+        return {"ok": True}
+
+    def psn_paste(self, text: str) -> dict:
+        import ps5_direct as D
+
+        try:
+            return {"ok": True, "name": D.add_account(str(text or ""))}
+        except Exception as e:
+            return {"ok": False, "error": f"Adres okunamadı ({e}). Giriş bittikten sonra adres çubuğundaki adresin "
+                                          "tamamını kopyala; remoteplay.dl.playstation.net ile başlar."}
 
     def pair_ps5(self, pin: str) -> dict:
         import ps5_direct as D

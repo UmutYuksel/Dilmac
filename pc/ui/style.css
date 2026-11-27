@@ -219,3 +219,5 @@ pre .err { color: #ff7b72; }
 #dialog p { white-space: pre-wrap; }
 #toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: #2b2f36; border: 1px solid var(--line); padding: 12px 20px; border-radius: 12px; opacity: 0; transition: opacity 200ms; pointer-events: none; z-index: 20; }
 #toast.on { opacity: 1; }
+#psn-alt summary { cursor: pointer; padding: 6px 0; }
+#psn-alt input { min-width: 0; }

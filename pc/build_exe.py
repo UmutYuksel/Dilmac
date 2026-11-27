@@ -56,7 +56,7 @@ def find_platform_tools() -> Path | None:
 
 
 BUILD_CONFIG = PC / "_build_config.py"
-VERSION = time.strftime("%Y.%m.%d")
+VERSION = os.environ.get("DILMAC_VERSION") or time.strftime("%Y.%m.%d")  # a second build on a day: set DILMAC_VERSION
 
 
 def write_build_config() -> bool:

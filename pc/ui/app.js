@@ -307,6 +307,11 @@ const STEP_UI = {
           <h3>1. PSN hesabı</h3>
           <p class="dim">Bilgisayar PS5'e bir PSN hesabıyla bağlanır. İkinci, ücretsiz bir hesap önerilir: oyunu kendi hesabınla oynamaya devam edersin. Şifren yalnız Sony'nin sayfasına gider.</p>
           <div class="row"><button id="psn-login" class="primary">PSN ile giriş yap</button><span id="psn-acc" class="dim"></span></div>
+          <details class="mt" id="psn-alt"><summary class="dim">Giriş penceresi hata mı veriyor? Tarayıcıyla giriş yap</summary>
+            <p class="dim">1. Sony'nin giriş sayfasını kendi tarayıcında aç ve giriş yap. 2. Giriş bitince sayfa boş görünebilir; adres çubuğundaki adresi (<b>remoteplay.dl.playstation.net</b> ile başlar) kopyalayıp aşağıya yapıştır.</p>
+            <div class="row"><button id="psn-browser" class="small">Tarayıcıda aç</button></div>
+            <div class="row mt"><input type="text" id="psn-paste" class="grow" placeholder="https://remoteplay.dl.playstation.net/remoteplay/redirect?code=…"><button id="psn-paste-ok" class="small">Hesabı ekle</button></div>
+          </details>
           <h3 class="mt2">2. PS5'teki kod</h3>
           <p class="dim">PS5'te bu hesapla <b>Ayarlar › Sistem › Uzaktan Oynatma › Cihazı Bağla</b>'yı aç ve ekrandaki 8 haneli kodu yaz. Resmi Remote Play uygulaması açıksa önce kapat.</p>
           <div class="pin" id="pin">${'<input type="text" maxlength="1" inputmode="numeric">'.repeat(8)}</div>
@@ -336,6 +341,12 @@ const STEP_UI = {
         const r = await api.psn_login();
         W.signingIn = false;
         if (r.ok) { await refreshState(); toast(`Hesap eklendi: ${r.name}`); } else ask('PSN girişi', r.error, { cancel: false });
+        refreshStep();
+      };
+      $('#psn-browser', p).onclick = () => api.psn_open_browser();
+      $('#psn-paste-ok', p).onclick = async () => {
+        const r = await api.psn_paste($('#psn-paste', p).value);
+        if (r.ok) { $('#psn-paste', p).value = ''; await refreshState(); toast(`Hesap eklendi: ${r.name}`); } else ask('PSN girişi', r.error, { cancel: false });
         refreshStep();
       };
       $('#pair', p).onclick = async () => {
@@ -982,6 +993,8 @@ function mockApi() {
     open_url: async () => {},
     ps5_find: async () => wait(500, { level: 'ok', txt: 'Açık · PS5-002', data: { ip: '192.168.1.61', name: 'PS5-002' } }),
     psn_login: async () => wait(800, { ok: true, name: 'ikinci hesap' }),
+    psn_open_browser: async () => ({ ok: true }),
+    psn_paste: async (t) => wait(400, /code=/.test(t || '') ? { ok: true, name: 'ikinci hesap' } : { ok: false, error: 'Adres okunamadı.' }),
     pair_ps5: async () => wait(800, { ok: true, name: 'PS5-002' }),
     scan_tvs: async () => wait(1200, [
       { ip: '192.168.1.59', kind: 'lg', label: 'LG', name: '', state: 'Geliştirici modu açık' },
