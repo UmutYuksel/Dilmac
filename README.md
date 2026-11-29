@@ -193,6 +193,12 @@ py pc\build_exe.py                          # one-file Dilmac.exe (PyInstaller)
 .\tv\build.ps1                              # TV APK without Gradle (Android SDK + JDK 17)
 ```
 
+Releases build themselves: every push to `main` that touches the Windows app runs
+`.github/workflows/release.yml`, which builds the chiaki bridge, the TV app, `Dilmac.exe` and the setup on a GitHub
+Windows runner and publishes a release with `latest.json`. The app (`pc/updater.py`) checks that file at start and
+every few hours and shows an **Update** button; one click downloads, checks the SHA-256, installs and restarts. The
+workflow needs two repository secrets, set once from the Windows PC with `py pc\build_exe.py --set-ci-secrets`.
+
 The chiaki bridge (`pc\chiaki_bridge\bridge.c`) is built in an MSYS2 UCRT64 shell:
 
 ```bash

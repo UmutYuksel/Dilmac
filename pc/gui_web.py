@@ -27,6 +27,7 @@ import webbrowser
 import checks as B
 import paths
 import subtitler as A
+import updater
 from translation import Glossary
 
 UI_DIR = paths.BUNDLE / "ui"
@@ -42,7 +43,7 @@ SETTING_KEYS = {
     "tv_ip": str, "tv_type": str, "tv_hdmi": int, "ps5_ip": str, "connection": str,
     "font_px": int, "box_opacity": float, "fade_ms": int, "old_line_seconds": float, "linger_seconds": float,
     "show_objectives": bool, "split_blocks": bool, "speaker_colors": bool, "voice_recognition": bool,
-    "save_frames": bool, "tv_name": str, "share_lines": bool,
+    "save_frames": bool, "tv_name": str, "share_lines": bool, "update_check": bool,
 }
 
 
@@ -167,17 +168,22 @@ class Api:
         self._login_stop = threading.Event()
         self._install_lock = threading.Lock()
         self._ocr_installing = False
+        self._update: updater.Update | None = None
+        self._update_busy = False
         if start_checker:
             A.log_hook(lambda line: bridge.emit("log", line=line))
             threading.Thread(target=self._checker, daemon=True, name="checker").start()
             threading.Thread(target=self._sync_packs, daemon=True, name="pack-sync").start()
+            threading.Thread(target=self._update_loop, daemon=True, name="updates").start()
 
     # -------- state and settings
 
     def state(self) -> dict:
         cfg = A.load_config()
         return {
-            "version": VERSION,
+            "version": updater.current_version() or VERSION,
+            "update": self._update.as_dict() if self._update else None,
+            "can_update": bool(updater.install_kind()),
             "cfg": {k: cfg.get(k) for k in list(SETTING_KEYS) + ["region", "setup_done", "google_only"]},
             "font_px": A.font_px(cfg),
             "setup_done": bool(cfg.get("setup_done", bool(cfg.get("tv_ip")))),
@@ -276,6 +282,81 @@ class Api:
             self._restart = False
             self._runner.start(A.load_config())
             self._bridge.emit("restarted")
+
+    # -------- updates (updater.py: GitHub Releases)
+
+    def _update_loop(self) -> None:
+        """Looks for a new release a little after start and then every few hours; the page shows a button."""
+        if updater.install_kind():
+            updater.cleanup()
+        time.sleep(8)
+        while not self._closing:
+            if A.load_config().get("update_check", True) and not self._update_busy:
+                self._check_update()
+            for _ in range(int(updater.CHECK_EVERY)):
+                if self._closing:
+                    return
+                time.sleep(1)
+
+    def _check_update(self) -> dict | None:
+        try:
+            u = updater.check()
+        except updater.UpdateError as e:
+            A.log(f"Güncellemeye bakılamadı: {e}")
+            return None
+        if u is not None and (self._update is None or u.version != self._update.version):
+            A.log(f"Yeni sürüm var: {u.version} (şu an {updater.current_version()})")
+            self._bridge.emit("update", **u.as_dict())
+        self._update = u or self._update
+        return u.as_dict() if u else None
+
+    def check_update(self) -> dict:
+        """The settings page's "Güncellemeye bak" button."""
+        if not updater.install_kind():
+            return {"ok": False, "error": "Kaynak koddan çalışıyor: güncelleme git ile gelir."}
+        try:
+            u = updater.check()
+        except updater.UpdateError as e:
+            return {"ok": False, "error": f"Güncellemeye bakılamadı: {e}"}
+        if u is not None:
+            self._update = u
+            self._bridge.emit("update", **u.as_dict())
+        return {"ok": True, "update": u.as_dict() if u else None}
+
+    def install_update(self) -> dict:
+        """Downloads the new release, starts its installer script and closes the app (it opens again by itself)."""
+        u = self._update
+        if u is None or self._update_busy:
+            return {"ok": False, "error": "Kurulacak güncelleme yok."}
+        self._update_busy = True
+        last = [-1]
+
+        def progress(done: int, total: int) -> None:
+            pct = int(done * 100 / max(1, total))
+            if pct != last[0]:
+                last[0] = pct
+                self._bridge.emit("update_progress", pct=pct)
+
+        try:
+            A.log(f"Güncelleme indiriliyor: {u.name} ({u.size / 1e6:.0f} MB)")
+            path = updater.download(u, progress)
+            if self._runner.running:
+                self._runner.stop()
+                self._runner.thread.join(timeout=5)
+            updater.apply(u, path)
+        except Exception as e:
+            self._update_busy = False
+            A.log(f"Güncelleme kurulamadı: {e}")
+            return {"ok": False, "error": f"Güncelleme kurulamadı: {e}"}
+        A.log(f"Güncelleme {u.version} kuruluyor; Dilmaç kapanıp yeniden açılacak.")
+        threading.Timer(1.0, self._quit).start()
+        return {"ok": True}
+
+    def _quit(self) -> None:
+        try:
+            self._bridge.window.destroy()
+        except Exception:
+            os._exit(0)
 
     # -------- checks
 

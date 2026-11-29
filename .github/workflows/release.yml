@@ -1,0 +1,169 @@
+# Builds the Windows app on every push to main that touches it and publishes a GitHub release. The app's updater
+# (pc/updater.py) reads latest.json from the newest release and offers the update with one click.
+#
+# Secrets (once: py pc\build_exe.py --set-ci-secrets on the Windows PC):
+#   DILMAC_APP_SECRET   the pack server's app secret (the exe needs it to reach the server)
+#   DILMAC_TV_KEYSTORE  the Android TV app's signing keystore, base64: the TV accepts an update only with the same key
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pc/**"
+      - "!pc/tests/**"
+      - "!pc/**/*.md"
+      - "!pc/pack_tool.py"   # tools for our own PCs, not in the exe
+      - "!pc/voice_tool.py"
+      - "!pc/bench_local.py"
+      - "installer/**"
+      - "tv/**"
+      - "tv-web/**"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  # chiaki-ng's library goes into chiaki_bridge.dll (pc/chiaki_bridge/build.sh); the commit the bridge was made with.
+  CHIAKI_REPO: https://github.com/chiaki-ng/chiaki-ng.git
+  CHIAKI_COMMIT: f30da0aaeb96fc0026cc03683153f682352e7d7c
+  # Speaker recognition model (audio.py), from sherpa-onnx's release; checked by SHA-256.
+  VOICE_MODEL_URL: https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx
+  VOICE_MODEL_SHA256: ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Version and release notes
+        shell: pwsh
+        run: |
+          $v = (Get-Date -Format 'yyyy.M.d') + ".$env:GITHUB_RUN_NUMBER"
+          "DILMAC_VERSION=$v" >> $env:GITHUB_ENV
+          $prev = git describe --tags --abbrev=0 --match 'v*' 2>$null
+          $range = if ($prev) { "$prev..HEAD" } else { "HEAD~20..HEAD" }
+          $log = git log $range --no-merges --format='- %s' -- pc installer tv tv-web ':!pc/tests'
+          $notes = if ($log) { ($log | Select-Object -First 30) -join "`n" } else { '- Küçük düzeltmeler' }
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.txt", $notes)
+          "DILMAC_NOTES_FILE=$env:RUNNER_TEMP\notes.txt" >> $env:GITHUB_ENV
+          Write-Host "Sürüm $v`n$notes"
+
+      - name: Check secrets
+        shell: pwsh
+        env:
+          APP_SECRET: ${{ secrets.DILMAC_APP_SECRET }}
+          TV_KEYSTORE: ${{ secrets.DILMAC_TV_KEYSTORE }}
+        run: |
+          if (-not $env:APP_SECRET -or -not $env:TV_KEYSTORE) {
+            throw "DILMAC_APP_SECRET ve DILMAC_TV_KEYSTORE gerekli: Windows PC'de py pc\build_exe.py --set-ci-secrets"
+          }
+
+      # ---------------------------------------------------------------- chiaki bridge (cached; rarely changes)
+      - name: Cache chiaki bridge
+        id: bridge-cache
+        uses: actions/cache@v4
+        with:
+          path: pc/chiaki_bridge/bin
+          key: chiaki-bridge-${{ env.CHIAKI_COMMIT }}-${{ hashFiles('pc/chiaki_bridge/bridge.c', 'pc/chiaki_bridge/bridge.h', 'pc/chiaki_bridge/CMakeLists.txt', 'pc/chiaki_bridge/build.sh') }}
+
+      - name: Set up MSYS2
+        if: steps.bridge-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-json-c
+            mingw-w64-ucrt-x86_64-miniupnpc mingw-w64-ucrt-x86_64-libevent mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-protobuf mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-python-protobuf
+
+      - name: Get chiaki-ng
+        if: steps.bridge-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          git clone --no-checkout $env:CHIAKI_REPO "$env:RUNNER_TEMP\chiaki-ng"
+          git -C "$env:RUNNER_TEMP\chiaki-ng" checkout $env:CHIAKI_COMMIT
+          git -C "$env:RUNNER_TEMP\chiaki-ng" submodule update --init third-party/curl third-party/gf-complete third-party/jerasure third-party/nanopb
+
+      - name: Build chiaki bridge
+        if: steps.bridge-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          bash pc/chiaki_bridge/build.sh "$(cygpath -u "$RUNNER_TEMP")/chiaki-ng" "$(cygpath -u "$RUNNER_TEMP")/bridge-build" pc/chiaki_bridge/bin
+
+      # ---------------------------------------------------------------- Android TV app (same signing key as before)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build TV app
+        shell: powershell  # Windows PowerShell 5.1, like on the PC (build.ps1 draws the icons with System.Drawing)
+        env:
+          TV_KEYSTORE: ${{ secrets.DILMAC_TV_KEYSTORE }}
+        run: |
+          $sdkm = Get-ChildItem "$env:ANDROID_HOME\cmdline-tools" -Recurse -Filter sdkmanager.bat | Select-Object -First 1
+          "y`ny`ny`ny`ny`ny`n" | & $sdkm.FullName "build-tools;34.0.0" "platforms;android-34" "platform-tools" | Out-Null
+          [IO.File]::WriteAllBytes("$env:LOCALAPPDATA\dilmac-debug.keystore", [Convert]::FromBase64String($env:TV_KEYSTORE))
+          ./tv/build.ps1 -Sdk $env:ANDROID_HOME
+
+      # ---------------------------------------------------------------- Python app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pc/requirements.txt
+
+      - name: Install Python packages
+        run: python -m pip install -r pc/requirements.txt pyinstaller sv-ttk cryptography
+
+      - name: Voice model
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pc/voices/model | Out-Null
+          Invoke-WebRequest $env:VOICE_MODEL_URL -OutFile pc/voices/model/nemo_en_titanet_small.onnx
+          $h = (Get-FileHash pc/voices/model/nemo_en_titanet_small.onnx -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $env:VOICE_MODEL_SHA256) { throw "ses modeli beklenen dosya değil ($h)" }
+
+      - name: Tests
+        working-directory: pc
+        run: python -m unittest discover -s tests
+
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build exe and setup
+        env:
+          DILMAC_APP_SECRET: ${{ secrets.DILMAC_APP_SECRET }}
+          DILMAC_PACKS_FROM_SERVER: "1"
+        run: python pc/build_exe.py --setup --manifest --strict
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = $env:DILMAC_VERSION
+          $notes = Get-Content $env:DILMAC_NOTES_FILE -Raw -Encoding UTF8
+          $body = @"
+          ## Yenilikler
+          $notes
+
+          ## Kurulum
+          Dilmaç kuruluysa uygulama bu sürümü kendisi bulur: üstteki **Güncelle** düğmesine bas.
+          İlk kez kuracaksan **Dilmac-Setup-$v.exe**'yi indirip çalıştır (yönetici izni istemez). Windows "Bilgisayarınız korundu" derse: **Ek bilgi → Yine de çalıştır**.
+          "@
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\body.md", $body)
+          gh release create "v$v" Dilmac.exe "Dilmac-Setup-$v.exe" latest.json LICENSE --title "Dilmaç $v" --notes-file "$env:RUNNER_TEMP\body.md" --target $env:GITHUB_SHA

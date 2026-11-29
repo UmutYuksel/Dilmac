@@ -16,9 +16,14 @@ Ayrıntılar: [ios/README.md](ios/README.md).
 
 ## Kolay yol: Dilmac-Setup.exe
 **Dilmac-Setup-<tarih>.exe**'yi çalıştır (yönetici izni istemez). Program `%LOCALAPPDATA%\Programs\Dilmac`'a, ayarları ve
-paketleri `%LOCALAPPDATA%\Dilmac`'a kurulur; Başlat menüsüne kısayol konur, güncelleme için yenisini üstüne kurman yeter
-(ayarlar kalır). Exe imzalı olmadığı için Windows "Bilgisayarınız korundu" diyebilir: **Ek bilgi → Yine de çalıştır**.
-Kurulum dosyası `py pc\build_exe.py --setup` ile üretilir (Inno Setup 6 gerekir).
+paketleri `%LOCALAPPDATA%\Dilmac`'a kurulur; Başlat menüsüne kısayol konur. Exe imzalı olmadığı için Windows
+"Bilgisayarınız korundu" diyebilir: **Ek bilgi → Yine de çalıştır**.
+
+**Güncelleme:** Dilmaç açılışta ve birkaç saatte bir GitHub'da yeni sürüm var mı bakar. Varsa üstte **Güncelle** düğmesi
+çıkar: basınca yeni sürüm indirilir, Dilmaç kapanır, kurulur ve kendiliğinden yeniden açılır (ayarlar ve paketler kalır).
+Ayarlar → Sürüm'den elle bakılabilir ya da kapatılabilir. Sürümleri GitHub Actions (`.github/workflows/release.yml`)
+`main`'e her push'ta kendisi derleyip yayınlar; kimsenin exe derlemesi gerekmez. Elle derlemek için:
+`py pc\build_exe.py --setup` (Inno Setup 6 gerekir).
 
 Geliştirme bilgisayarında ana klasördeki **Dilmac.exe** de doğrudan çalışır; o zaman ayarlarını yanındaki `pc\` klasöründe tutar.
 - **Kurulum (ilk açılışta):** adım adım ilerler. Bilgisayar (yazı tanıma paketi, ağ profili, çeviri motoru), PS5 (PSN girişi ve 8 haneli kodla eşleme ya da Remote Play penceresi), TV (ağdaki TV'leri bulur, markasını tanır; Android TV, LG ve Samsung için ne yapılacağını canlı ✓ işaretleriyle gösterir ve uygulamayı kurar), oyun ve altyazı alanı, TV'de deneme yazısı. Sonradan ana ekrandaki "Kurulum" düğmesiyle yeniden açılır.

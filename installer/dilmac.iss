@@ -54,3 +54,11 @@ Name: "{autodesktop}\Dilmaç"; Filename: "{app}\Dilmac.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Dilmac.exe"; Description: "Dilmaç'ı şimdi aç"; Flags: nowait postinstall skipifsilent
+; The app's own updater (pc\updater.py) runs this setup silently with /relaunch=1: start the app again after it.
+Filename: "{app}\Dilmac.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;

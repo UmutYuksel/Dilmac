@@ -93,6 +93,7 @@ DEFAULTS = {
     "show_original_on_error": False,
     # true: the region image of every translated line is saved to frames/ (test data for OCR tuning).
     "save_frames": False,
+    "update_check": True,  # look for a new release on GitHub (updater.py); installing is always the user's click
     # With the direct PS5 connection the game audio is received too; a ~3 s clip of every line is saved under
     # pc\voices\clips\ (mono 16 kHz). Speaker voice profiles are built from these. Turn off if the TV loses sound.
     "voice_recognition": True,

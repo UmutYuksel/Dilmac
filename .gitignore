@@ -13,6 +13,9 @@ pc/models/
 # Pack server: downloaded packs, the pool's send queue and the random install id
 pc/packs-server/
 pc/pool-queue.json
+pc/clip-queue.json
+# The updater's downloads (portable copy)
+pc/updates/
 pc/install-id.txt
 # Pack publisher signing key (encrypted with DPAPI, still never in git)
 pc/pack-signing-key

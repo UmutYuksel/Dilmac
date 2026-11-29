@@ -126,6 +126,8 @@ function handle(e) {
     case 'restarted': setRunning(true); setRunState('Yeni ayarlarla yeniden başlatıldı', 'ok'); break;
     case 'install': onInstall(e); break;
     case 'autostart': if (!running) startStop(); break;
+    case 'update': S.update = { version: e.version, notes: e.notes, size_mb: e.size_mb }; renderUpdate(); break;
+    case 'update_progress': $('#update-btn').textContent = `İndiriliyor… %${e.pct}`; break;
   }
 }
 
@@ -688,8 +690,35 @@ function openRegion() {
 
 // ------------------------------------------------------------ main screen
 
+// ------------------------------------------------------------ updates (updater.py)
+
+function renderUpdate() {
+  const b = $('#update-btn');
+  b.classList.toggle('hidden', !S.update);
+  if (!S.update || updating) return;
+  b.textContent = `Güncelle · ${S.update.version}`;
+  b.onclick = installUpdate;
+}
+
+let updating = false;
+async function installUpdate() {
+  const u = S.update;
+  if (!u || updating) return;
+  const notes = u.notes ? `\n\nYenilikler:\n${u.notes}` : '';
+  const stop = running ? '\n\nÇeviri durdurulacak.' : '';
+  if (!(await ask(`Dilmaç ${u.version}`, `Yeni sürüm indirilip kurulacak (${u.size_mb} MB). Dilmaç kapanıp kendiliğinden yeniden açılır; ayarların ve paketlerin kalır.${stop}${notes}`, { ok: 'Güncelle' }))) return;
+  updating = true;
+  const b = $('#update-btn');
+  b.disabled = true; b.textContent = 'İndiriliyor…';
+  const r = await api.install_update();
+  if (r.ok) { b.textContent = 'Kuruluyor, yeniden açılacak…'; return; }
+  updating = false; b.disabled = false; renderUpdate();
+  ask('Güncelleme', r.error || 'Kurulamadı.', { cancel: false });
+}
+
 function renderMain() {
   $('#version').textContent = S.version;
+  renderUpdate();
   setRunning(running);
   renderCards();
 }
@@ -874,12 +903,16 @@ function renderSettings() {
       <label class="field"><span>PS5 IP adresi</span><input type="text" id="s-ps5_ip" style="width:170px"></label>
       <label class="toggle"><input type="checkbox" id="s-save_frames"><span>Kare kaydı<small>Çevrilen satırların görüntüsünü pc\\frames klasörüne kaydet (yazı tanıma ayarı için)</small></span></label>
       <div class="row mt"><button class="small" id="s-region">Altyazı alanını düzenle</button><button class="small" id="s-setup">Kurulumu yeniden aç</button></div>
+    </div>
+    <div class="card"><h3>Sürüm</h3>
+      <div class="field"><span>Bu sürüm</span><div class="row"><b>${esc(S.version)}</b><span class="dim" id="s-update-note">${S.update ? 'Yeni sürüm: ' + esc(S.update.version) : ''}</span><div class="grow"></div><button class="small" id="s-check-update" ${S.can_update ? '' : 'disabled'}>Güncellemeye bak</button></div></div>
+      <label class="toggle"><input type="checkbox" id="s-update_check"><span>Güncellemeleri denetle<small>Açılışta ve birkaç saatte bir GitHub'da yeni sürüm var mı bakar. Kurmak her zaman senin onayınla olur.${S.can_update ? '' : ' (Kaynak koddan çalışırken güncelleme git ile gelir.)'}</small></span></label>
     </div>`;
   const val = (id, v) => { const el = $('#s-' + id); if (el) el.value = v ?? ''; };
   val('game', c.game); val('local_model', c.local_model); val('gemini_api_key', c.gemini_api_key); val('gemini_model', c.gemini_model);
   val('tv_hdmi', String(c.tv_hdmi || 0)); val('font_px', S.font_px); val('box_opacity', Math.round((c.box_opacity ?? 0.97) * 100));
   val('fade_ms', c.fade_ms ?? 180); val('old_line_seconds', c.old_line_seconds ?? 3); val('linger_seconds', c.linger_seconds ?? 2.5); val('ps5_ip', c.ps5_ip);
-  for (const k of ['show_objectives', 'split_blocks', 'speaker_colors', 'voice_recognition', 'share_lines']) $('#s-' + k).checked = c[k] !== false;
+  for (const k of ['show_objectives', 'split_blocks', 'speaker_colors', 'voice_recognition', 'share_lines', 'update_check']) $('#s-' + k).checked = c[k] !== false;
   $('#s-save_frames').checked = !!c.save_frames;
   const seg = (id, v) => { for (const b of $$(`#s-${id} button`)) { b.classList.toggle('on', b.dataset.v === v); b.onclick = () => { for (const o of $$(`#s-${id} button`)) o.classList.toggle('on', o === b); }; } };
   seg('engine', eng);
@@ -891,6 +924,13 @@ function renderSettings() {
   $('#s-change-tv').onclick = () => openSetup('tv');
   $('#s-region').onclick = openRegion;
   $('#s-setup').onclick = () => openSetup('welcome');
+  $('#s-check-update').onclick = async () => {
+    $('#s-update-note').textContent = 'Bakılıyor…';
+    const r = await api.check_update();
+    if (!r.ok) { $('#s-update-note').textContent = ''; ask('Güncelleme', r.error, { cancel: false }); return; }
+    $('#s-update-note').textContent = r.update ? `Yeni sürüm: ${r.update.version}` : 'En son sürüm kullanılıyor';
+    if (r.update) { S.update = r.update; renderUpdate(); installUpdate(); }
+  };
   $('#s-try').onclick = async () => {
     const px = Number($('#s-font_px').value);
     const r = await api.test_tv(`Bu ${px} punto. Lu, yavaşla biraz, polisler peşimizde!`, { font_px: px, box_opacity: Number($('#s-box_opacity').value) / 100, fade_ms: Number($('#s-fade_ms').value) });
@@ -908,7 +948,7 @@ async function saveSettings() {
     old_line_seconds: num('old_line_seconds'), linger_seconds: num('linger_seconds'), connection: segVal('connection'),
     ps5_ip: $('#s-ps5_ip').value.trim(),
   };
-  for (const k of ['show_objectives', 'split_blocks', 'speaker_colors', 'voice_recognition', 'save_frames', 'share_lines']) values[k] = $('#s-' + k).checked;
+  for (const k of ['show_objectives', 'split_blocks', 'speaker_colors', 'voice_recognition', 'save_frames', 'share_lines', 'update_check']) values[k] = $('#s-' + k).checked;
   if (values.engine === 'gemini' && !values.gemini_api_key) { ask('Ayarlar', 'Gemini seçili ama anahtar yok. Anahtarı gir ya da başka bir motor seç.', { cancel: false }); return; }
   const r = await save(values, true);
   if (r) $('#settings-note').textContent = `Kaydedildi (${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}).${r.restarted ? ' Çeviri yeniden başlatılıyor…' : ''}`;
@@ -955,7 +995,8 @@ function mockApi() {
     box_opacity: 0.97, fade_ms: 180, old_line_seconds: 3, linger_seconds: 2.5, show_objectives: true, split_blocks: false,
     speaker_colors: true, voice_recognition: true, save_frames: false, region: { left: 0.08, top: 0.7, width: 0.84, height: 0.27 } };
   const wait = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
-  const state = () => ({ version: '0.8', cfg, font_px: 32, setup_done: !/fresh/.test(location.search), running: false, statuses: {},
+  const upd = /update/.test(location.search) ? { version: '2026.11.30.14', notes: '- PSN girişi uygulamanın kendi penceresinde\n- Ses profilleri Legion\'da', size_mb: 166.2 } : null;
+  const state = () => ({ version: '2026.11.29.12', update: upd, can_update: true, cfg, font_px: 32, setup_done: !/fresh/.test(location.search), running: false, statuses: {},
     paired: 'PS5-002 (ikinci hesap)', accounts: ['ikinci hesap'], games: ['GTA VI'], default_region: { left: 0.08, top: 0.7, width: 0.84, height: 0.27 },
     pc_ip: '192.168.1.55', tv_labels: { android: 'Android TV', lg: 'LG', samsung: 'Samsung' }, base_font_px: 32 });
   setTimeout(() => window.py.events([
@@ -1011,5 +1052,7 @@ function mockApi() {
     open_image: async () => ({ ok: false }),
     read_region: async () => wait(400, { ok: true, txt: 'Okunan: Don\'t move! Don\'t fucking move!' }),
     save_region: async (r) => { cfg.region = r; return { ok: true }; },
+    check_update: async () => wait(600, { ok: true, update: upd }),
+    install_update: async () => { for (let p = 0; p <= 100; p += 20) { await wait(300); window.py.events([{ event: 'update_progress', pct: p }]); } return { ok: true }; },
   };
 }
