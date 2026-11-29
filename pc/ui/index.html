@@ -24,42 +24,47 @@
   </div>
 
   <!-- Main screen -->
+  <!-- Main screen: one thing to look at (the line being translated) and one button. The four parts are dots in the
+       header; their details show on hover, and the problem bar appears only when something needs doing. -->
   <div id="main" class="page hidden">
     <header>
-      <div class="logo" data-icon="logo"></div><b>Dilmaç</b><span class="version" id="version"></span>
+      <div class="logo" data-icon="logo"></div><b>Dilmaç</b>
       <div class="grow"></div>
+      <nav class="chips">
+        <button class="chip" id="card-ps5" data-icon="pad"><span class="dot"></span><span class="tip"></span></button>
+        <button class="chip" id="card-tv" data-icon="tv"><span class="dot"></span><span class="tip"></span></button>
+        <button class="chip" id="card-engine" data-icon="globe"><span class="dot"></span><span class="tip"></span></button>
+        <button class="chip" id="card-game" data-icon="box"><span class="dot"></span><span class="tip"></span></button>
+      </nav>
       <button id="update-btn" class="small primary hidden"></button>
-      <button id="open-setup" class="small">Kurulum</button>
-      <button id="open-settings" class="small">Ayarlar</button>
+      <button id="open-settings" class="icon-btn" data-icon="gear" title="Ayarlar"></button>
     </header>
-    <div class="main-grid">
-      <div class="left-col">
-        <button id="startstop" class="big primary">▶  Çeviriyi başlat</button>
-        <div id="run-state"></div>
-        <div class="cards2">
-          <div class="card stat click" id="card-ps5"><div class="top"><span class="label" data-icon="pad">PS5</span><span class="dot"></span></div><div class="v"></div><div class="s"></div></div>
-          <div class="card stat click" id="card-tv"><div class="top"><span class="label" data-icon="tv">TV</span><span class="dot"></span></div><div class="v"></div><div class="s"></div></div>
-          <div class="card stat click" id="card-engine"><div class="top"><span class="label" data-icon="globe">Çeviri</span><span class="dot"></span></div><div class="v"></div><div class="s"></div></div>
-          <div class="card stat click" id="card-game"><div class="top"><span class="label" data-icon="box">Oyun</span><span class="dot"></span></div><div class="v"></div><div class="s"></div></div>
-        </div>
-        <div class="card" id="problems"></div>
-      </div>
-      <div class="card live">
-        <div class="live-head"><b>Canlı altyazı</b><span class="row"><span class="dot" id="live-dot"></span><span class="dim" id="live-time"></span></span></div>
-        <div id="now"><div id="now-tr" class="idle">Çeviri başlayınca okunan satırlar burada görünür</div><div id="now-en"></div><div id="now-meta"></div></div>
-        <div id="history"></div>
-        <details class="log" id="logbox"><summary>Günlük</summary><pre id="log" class="selectable"></pre><div class="row mt"><button class="small" id="open-log">Günlük dosyasını aç</button><button class="small" id="clear-log">Temizle</button></div></details>
-      </div>
+    <div id="problems" class="hidden"></div>
+    <section class="stage">
+      <div id="now"><div id="now-tr" class="idle"></div><div id="now-en"></div><div id="now-meta"></div></div>
+      <div id="history"></div>
+    </section>
+    <div class="controls">
+      <button id="startstop" class="go"></button>
+      <div class="run"><span class="dot" id="live-dot"></span><span id="run-state"></span><span id="live-time"></span></div>
     </div>
   </div>
 
   <!-- Settings -->
   <div id="settings" class="page hidden">
     <header>
-      <button id="settings-back" class="small">‹ Geri</button><b>Ayarlar</b><div class="grow"></div>
+      <button id="settings-back" class="icon-btn" data-icon="back" title="Geri"></button><b>Ayarlar</b><div class="grow"></div>
+      <button id="open-setup" class="small">Kurulum sihirbazı</button>
     </header>
-    <div class="settings-body" id="settings-body"></div>
-    <footer><button id="settings-save" class="primary">Kaydet</button><span class="dim" id="settings-note"></span></footer>
+    <div class="settings-wrap">
+      <nav class="tabs" id="settings-tabs"></nav>
+      <div class="settings-body">
+        <div id="settings-body"></div>
+        <!-- Outside settings-body's re-render: the log keeps filling while the app runs. -->
+        <div class="card hidden" id="logbox" data-tab="log"><h3>Günlük</h3><pre id="log" class="selectable"></pre><div class="row mt"><button class="small" id="open-log">Dosyayı aç</button><button class="small" id="clear-log">Temizle</button></div></div>
+      </div>
+    </div>
+    <footer id="settings-foot"><button id="settings-save" class="primary">Kaydet</button><span class="dim" id="settings-note"></span></footer>
   </div>
 
   <!-- Subtitle area editor (from Settings) -->

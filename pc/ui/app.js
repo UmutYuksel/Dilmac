@@ -17,7 +17,9 @@ let currentEn = '';
 // ------------------------------------------------------------ icons
 
 const ICONS = {
-  logo: '<svg viewBox="0 0 32 32"><rect x="4" y="7" width="24" height="18" rx="4" fill="#0b4fa8"/><rect x="8" y="17" width="16" height="3" rx="1.5" fill="#fff"/><rect x="11" y="21.5" width="10" height="2.5" rx="1.25" fill="#a9c8ff"/><text x="16" y="14.5" font-size="7.5" font-weight="800" text-anchor="middle" fill="#fff" font-family="Segoe UI">TR</text></svg>',
+  logo: '<svg viewBox="0 0 32 32"><path d="M6 8.5A3.5 3.5 0 0 1 9.5 5h13A3.5 3.5 0 0 1 26 8.5v9a3.5 3.5 0 0 1-3.5 3.5H14l-5 4.5V21h0.5A3.5 3.5 0 0 1 6 17.5z" fill="#fff"/><text x="16" y="16.6" font-size="8.5" font-weight="800" text-anchor="middle" fill="#b04dff" font-family="Segoe UI">TR</text></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
   pad: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M7 9h4M9 7v4M15 10h.01M18 9h.01"/><path d="M6.5 5h11a4.5 4.5 0 0 1 4.4 5.5l-1.1 5A3.5 3.5 0 0 1 14.9 17l-1.4-2h-3l-1.4 2a3.5 3.5 0 0 1-5.9-1.5l-1.1-5A4.5 4.5 0 0 1 6.5 5z"/></svg>',
   tv: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/></svg>',
   globe: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18"/></svg>',
@@ -119,7 +121,7 @@ function handle(e) {
     case 'tr': addTranslation(e); break;
     case 'skipped': $('#now-meta').textContent = 'Son satır anlamsız bulundu, gösterilmedi'; break;
     case 'clear': $('#now-tr').style.opacity = '0.45'; break;
-    case 'ready': setRunState('Çalışıyor · altyazı bekleniyor', 'ok'); break;
+    case 'ready': setRunState('Altyazı bekleniyor', 'ok'); break;
     case 'window': onWindow(e); break;
     case 'error': ask('Dilmaç', e.txt, { cancel: false }); break;
     case 'stopped': setRunning(false); break;
@@ -717,17 +719,16 @@ async function installUpdate() {
 }
 
 function renderMain() {
-  $('#version').textContent = S.version;
   renderUpdate();
   setRunning(running);
   renderCards();
 }
 
+/** A header dot: its colour, and the hover card with what it is and its state. */
 function card(id, level, value, sub) {
   const el = $('#card-' + id);
   $('.dot', el).className = 'dot ' + dotClass(level);
-  $('.v', el).textContent = value;
-  $('.s', el).textContent = sub || '';
+  $('.tip', el).innerHTML = `<b>${esc(value)}</b>${esc(sub || '')}`;
 }
 
 function renderCards() {
@@ -736,16 +737,14 @@ function renderCards() {
   const direct = (cfg.connection || 'window') === 'direct';
   const ps5 = ST.ps5 || {};
   const rp = ST.rp || {};
-  if (direct) card('ps5', S.paired ? ps5.level : 'bad', S.paired ? (ps5.data && ps5.data.ip ? 'Eşli · ' + (ps5.data.name || 'PS5') : 'Eşli · bulunamadı') : 'Eşlenmedi', ps5.txt || 'Denetleniyor…');
+  if (direct) card('ps5', S.paired ? ps5.level : 'bad', S.paired ? 'PS5 · ' + (ps5.data && ps5.data.ip ? ps5.data.name || 'eşli' : 'bulunamadı') : 'PS5 eşlenmedi', ps5.txt || 'Denetleniyor…');
   else card('ps5', rp.level, 'Remote Play penceresi', rp.txt || 'Denetleniyor…');
   const tv = ST.tv || {};
-  card('tv', cfg.tv_ip ? tv.level : 'bad', cfg.tv_ip ? tvName(cfg.tv_type, cfg.tv_name) : 'TV seçilmedi', cfg.tv_ip ? (tv.txt || 'Denetleniyor…') : 'Kurulumdaki TV adımından bağla');
+  card('tv', cfg.tv_ip ? tv.level : 'bad', cfg.tv_ip ? tvName(cfg.tv_type, cfg.tv_name) : 'TV seçilmedi', cfg.tv_ip ? (tv.txt || 'Denetleniyor…') : 'Tıkla ve bağla');
   const eng = ST.engine || {};
   const names = { opus: 'Bilgisayarda', local: 'Yapay zekâ (Ollama)', gemini: 'Gemini', google: 'Google Çeviri' };
-  const engineName = names[engineOf(cfg)] || 'Çeviri';
-  card('engine', eng.level, engineName + (lastTr && lastTr.ms ? ` · ${(lastTr.ms / 1000).toFixed(1).replace('.', ',')} sn` : ''), eng.txt || 'Denetleniyor…');
-  const r = cfg.region || S.default_region;
-  card('game', cfg.game ? 'ok' : 'warn', cfg.game || 'Oyun seçilmedi', `Altyazı alanı: üstten %${Math.round(r.top * 100)}, yükseklik %${Math.round(r.height * 100)} · düzenle`);
+  card('engine', eng.level, 'Çeviri · ' + (names[engineOf(cfg)] || ''), eng.txt || 'Denetleniyor…');
+  card('game', cfg.game ? 'ok' : 'warn', cfg.game || 'Oyun seçilmedi', 'Altyazı alanını düzenlemek için tıkla');
   renderProblems();
 }
 
@@ -769,12 +768,10 @@ function renderProblems() {
   }
   if (net && net.data && net.data.common && net.data.common.length) add('warn', 'Ağ profili', net.txt, [['Özel yap', () => adminFix('network_private', 'Ağ profili', 'Ağ "Özel" yapılacak (ev ağı için doğru seçim). Yönetici izni istenecek.')]]);
   const box = $('#problems');
-  if (!rows.length) {
-    box.innerHTML = `<div class="problem"><span class="dot ok"></span><div class="grow"><b>${running ? 'Her şey yolunda' : 'Her şey hazır'}</b><span>${running ? 'Çeviri çalışıyor; altyazılar TV\'de görünür.' : 'Oyunu aç ve "Çeviriyi başlat"a bas.'}</span></div><button class="small" id="test-tv">TV'de dene</button></div>`;
-    $('#test-tv').onclick = async () => { const r = await api.test_tv(); toast(r.ok ? 'Deneme yazısı gönderildi; TV\'ye bak' : 'Gönderilemedi; TV bağlı değil'); };
-    return;
-  }
-  box.innerHTML = '<h3>Yapılacaklar</h3>' + rows.map((r, i) => `<div class="problem"><span class="dot ${dotClass(r.level)}"></span><div class="grow"><b>${esc(r.title)}</b><span>${esc(r.text)}</span></div><div class="row" data-i="${i}"></div></div>`).join('');
+  box.classList.toggle('hidden', !rows.length);
+  renderIdle(rows.length);
+  if (!rows.length) { box.innerHTML = ''; return; }
+  box.innerHTML = rows.map((r, i) => `<div class="problem ${r.level === 'bad' ? 'bad' : ''}"><span class="dot ${dotClass(r.level)}"></span><div class="grow"><b>${esc(r.title)}</b><span>${esc(r.text)}</span></div><div class="row" data-i="${i}"></div></div>`).join('');
   rows.forEach((r, i) => {
     const holder = $(`[data-i="${i}"]`, box);
     for (const [label, fn] of r.actions) {
@@ -787,12 +784,19 @@ function renderProblems() {
   });
 }
 
+/** The big line while nothing has been translated yet. */
+function renderIdle(problems) {
+  const now = $('#now-tr');
+  if (!now.classList.contains('idle')) return;
+  now.textContent = running ? 'Altyazı bekleniyor…' : problems ? 'Başlamadan önce yukarıdakilere bak' : 'Hazır. Oyunu aç ve başlat.';
+}
+
 function setRunning(on) {
   running = on;
   const b = $('#startstop');
   b.disabled = false;
-  b.className = 'big ' + (on ? 'danger' : 'primary');
-  b.textContent = on ? '■  Çeviriyi durdur' : '▶  Çeviriyi başlat';
+  b.className = 'go' + (on ? ' stop' : '');
+  b.textContent = on ? '■  Durdur' : '▶  Çeviriyi başlat';
   $('#live-dot').className = 'dot ' + (on ? 'ok' : '');
   if (on && !runStarted) runStarted = Date.now();
   if (!on) { runStarted = 0; $('#live-time').textContent = ''; setRunState(''); }
@@ -807,11 +811,11 @@ function setRunState(text, level) {
 
 function onWindow(e) {
   if (e.direct) {
-    if (e.status === 'connected') setRunState('Çalışıyor · PS5\'ten görüntü geliyor', 'ok');
+    if (e.status === 'connected') setRunState('PS5\'ten görüntü geliyor', 'ok');
     else if (e.status === 'lost') setRunState('PS5 bağlantısı koptu, yeniden deneniyor' + (e.error ? ': ' + String(e.error).slice(0, 60) : ''), 'warn');
-    else setRunState('Çalışıyor · PS5\'e bağlanılıyor', 'warn');
+    else setRunState('PS5\'e bağlanılıyor', 'warn');
   } else {
-    setRunState(e.was_found ? 'Çalışıyor · altyazı bekleniyor' : 'Çalışıyor · Remote Play penceresi bekleniyor', e.was_found ? 'ok' : 'warn');
+    setRunState(e.was_found ? 'Altyazı bekleniyor' : 'Remote Play penceresi bekleniyor', e.was_found ? 'ok' : 'warn');
   }
 }
 
@@ -826,7 +830,7 @@ async function startStop() {
   const r = await api.start();
   if (!r.ok) { ask('Başlat', r.error, { cancel: false }); return; }
   setRunning(true);
-  setRunState(engineOf(S.cfg) === 'local' ? 'Başlatılıyor… (model ilk açılışta 1-2 dk yüklenebilir)' : 'Başlatılıyor…', 'warn');
+  setRunState(engineOf(S.cfg) === 'local' ? 'Başlatılıyor… (model ilk seferde 1-2 dk yüklenir)' : 'Başlatılıyor…', 'warn');
 }
 
 setInterval(() => {
@@ -844,10 +848,11 @@ function addTranslation(e) {
     now.textContent = e.txt;
     $('#now-meta').textContent = [e.source, e.ms ? `${e.ms} ms` : ''].filter(Boolean).join(' · ');
     lastTr = e;
-    if (page === 'main') renderCards();
   }
   const h = document.createElement('div');
-  h.className = 'h';
+  // The line on screen is the big one: it joins the list below once the next line replaces it.
+  h.className = 'h' + (e.track !== 'objective' ? ' cur' : '');
+  if (e.track !== 'objective') for (const old of $$('#history .h.cur')) old.classList.remove('cur');
   h.innerHTML = `<div class="tr">${e.track === 'objective' ? '<span class="faint">Görev · </span>' : ''}${esc(e.txt)}</div><div class="en"><span>${esc(e.track === 'objective' ? '' : currentEn)}</span><span class="src ${pack ? 'pack' : ''}">${esc(e.source || '')}</span></div>`;
   const list = $('#history');
   list.prepend(h);
@@ -873,41 +878,42 @@ function renderSettings() {
   const eng = engineOf(c);
   $('#settings-note').textContent = '';
   $('#settings-body').innerHTML = `
-    <div class="card"><h3>Oyun ve çeviri</h3>
+    <div class="card" data-tab="translate"><h3>Oyun ve çeviri</h3>
       <label class="field"><span>Oyun</span><input type="text" id="s-game" list="s-games"></label>
       <datalist id="s-games">${(S.games || []).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
       <div class="field"><span>Çeviri motoru</span><div class="seg" id="s-engine"><button data-v="opus">Bilgisayarda</button><button data-v="local">Ollama</button><button data-v="gemini">Gemini</button><button data-v="google">Google</button></div></div>
-      <label class="field"><span>Ollama modeli</span><input type="text" id="s-local_model"></label>
-      <label class="field"><span>Gemini anahtarı</span><div class="row"><input type="password" id="s-gemini_api_key" class="grow"><button class="small" id="s-show-key">Göster</button></div></label>
-      <label class="field"><span>Gemini modeli</span><input type="text" id="s-gemini_model"></label>
+      <label class="field" data-engine="local"><span>Ollama modeli</span><input type="text" id="s-local_model"></label>
+      <label class="field" data-engine="gemini"><span>Gemini anahtarı</span><div class="row"><input type="password" id="s-gemini_api_key" class="grow"><button class="small" id="s-show-key">Göster</button></div></label>
+      <label class="field" data-engine="gemini"><span>Gemini modeli</span><input type="text" id="s-gemini_model"></label>
     </div>
-    <div class="card"><h3>TV</h3>
+    <div class="card" data-tab="tv"><h3>TV</h3>
       <div class="field"><span>TV</span><div class="row"><b>${esc(c.tv_ip ? tvName(c.tv_type, c.tv_name) : 'Seçilmedi')}</b><span class="dim">${esc(c.tv_ip || '')}</span><div class="grow"></div><button class="small" id="s-change-tv">TV'yi değiştir</button></div></div>
       <label class="field ${c.tv_type === 'android' ? 'hidden' : ''}"><span>HDMI girişi</span><select id="s-tv_hdmi"><option value="0">Otomatik</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
       <div class="field"><span>Yazı boyutu</span><div class="row"><input type="range" id="s-font_px" min="16" max="80" step="2"><b id="s-font_px-v"></b><button class="small" id="s-try">TV'de dene</button></div></div>
-      <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">${S.base_font_px} = oyunun altyazısı kadar; yazı sabit kalır</span></div>
+      <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">${S.base_font_px} = oyunun altyazısı kadar</span></div>
       <div class="field"><span>Kutu opaklığı</span><div class="row"><input type="range" id="s-box_opacity" min="50" max="100"><b id="s-box_opacity-v"></b></div></div>
       <label class="field"><span>Geçiş (ms)</span><input type="number" id="s-fade_ms" min="0" max="600" step="20" style="width:110px"></label>
       <label class="field"><span>Eski satır (sn)</span><input type="number" id="s-old_line_seconds" min="0" max="8" step="0.5" style="width:110px"></label>
       <label class="field"><span>Kalma süresi (sn)</span><input type="number" id="s-linger_seconds" min="1" max="10" step="0.5" style="width:110px"></label>
     </div>
-    <div class="card"><h3>Altyazılar</h3>
-      <label class="toggle"><input type="checkbox" id="s-show_objectives"><span>Görev yazıları<small>"Go to the docks" gibi görevleri ayrı kutuda çevir</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-split_blocks"><span>Üst üste altyazılar<small>NPC bağırışı gibi üst üste binen altyazıları ayrı ayrı, her birini kendi kutusunda çevir</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-speaker_colors"><span>Konuşan rengi<small>Paketteki satırlarda yazı konuşanın renginde: Lucia pembe, Jason mavi, diğerleri sarı</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-voice_recognition"><span>Sesten tanıma<small>Doğrudan PS5'te oyunun sesini de al, konuşanı sesinden tanı. TV'nin sesi kesilirse kapat.</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-share_lines"><span>Ortak havuza katkı<small>Hiçbir pakette olmayan satırların yalnız İngilizce metni paket sunucusuna gider; geceleri çevrilip herkesin paketine eklenir. Görüntü, ses ya da hesap bilgisi gitmez.${S.pack_server ? '' : ' (Paket sunucusu henüz ayarlı değil.)'}</small></span></label>
+    <div class="card" data-tab="subs"><h3>Altyazılar</h3>
+      <label class="toggle"><input type="checkbox" id="s-show_objectives"><span>Görev yazıları<small>"Go to the docks" gibi görevler ayrı kutuda</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-split_blocks"><span>Üst üste altyazılar<small>Üst üste binenler ayrı kutularda</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-speaker_colors"><span>Konuşan rengi<small>Lucia pembe, Jason mavi, diğerleri sarı</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-voice_recognition"><span>Sesten tanıma<small>Konuşanı sesinden tanır. TV'nin sesi kesilirse kapat.</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-share_lines"><span>Ortak havuza katkı<small>Paketlerde olmayan satırların yalnız İngilizce metni gider; ses, görüntü ya da hesap bilgisi gitmez.${S.pack_server ? '' : ' (Sunucu ayarlı değil.)'}</small></span></label>
     </div>
-    <div class="card"><h3>Bağlantı ve gelişmiş</h3>
+    <div class="card" data-tab="conn"><h3>Bağlantı</h3>
       <div class="field"><span>Görüntü kaynağı</span><div class="seg" id="s-connection"><button data-v="direct">Doğrudan PS5</button><button data-v="window">Remote Play penceresi</button></div></div>
       <label class="field"><span>PS5 IP adresi</span><input type="text" id="s-ps5_ip" style="width:170px"></label>
-      <label class="toggle"><input type="checkbox" id="s-save_frames"><span>Kare kaydı<small>Çevrilen satırların görüntüsünü pc\\frames klasörüne kaydet (yazı tanıma ayarı için)</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-save_frames"><span>Kare kaydı<small>Yazı tanıma ayarı için kareleri pc\\frames'e kaydeder</small></span></label>
       <div class="row mt"><button class="small" id="s-region">Altyazı alanını düzenle</button><button class="small" id="s-setup">Kurulumu yeniden aç</button></div>
     </div>
-    <div class="card"><h3>Sürüm</h3>
+    <div class="card" data-tab="version"><h3>Sürüm</h3>
       <div class="field"><span>Bu sürüm</span><div class="row"><b>${esc(S.version)}</b><span class="dim" id="s-update-note">${S.update ? 'Yeni sürüm: ' + esc(S.update.version) : ''}</span><div class="grow"></div><button class="small" id="s-check-update" ${S.can_update ? '' : 'disabled'}>Güncellemeye bak</button></div></div>
-      <label class="toggle"><input type="checkbox" id="s-update_check"><span>Güncellemeleri denetle<small>Açılışta ve birkaç saatte bir GitHub'da yeni sürüm var mı bakar. Kurmak her zaman senin onayınla olur.${S.can_update ? '' : ' (Kaynak koddan çalışırken güncelleme git ile gelir.)'}</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-update_check"><span>Güncellemeleri denetle<small>Yeni sürüm çıkınca haber verir; kurmak senin onayınla.${S.can_update ? '' : ' (Kaynak koddan çalışırken git ile.)'}</small></span></label>
     </div>`;
+  renderTabs();
   const val = (id, v) => { const el = $('#s-' + id); if (el) el.value = v ?? ''; };
   val('game', c.game); val('local_model', c.local_model); val('gemini_api_key', c.gemini_api_key); val('gemini_model', c.gemini_model);
   val('tv_hdmi', String(c.tv_hdmi || 0)); val('font_px', S.font_px); val('box_opacity', Math.round((c.box_opacity ?? 0.97) * 100));
@@ -916,6 +922,9 @@ function renderSettings() {
   $('#s-save_frames').checked = !!c.save_frames;
   const seg = (id, v) => { for (const b of $$(`#s-${id} button`)) { b.classList.toggle('on', b.dataset.v === v); b.onclick = () => { for (const o of $$(`#s-${id} button`)) o.classList.toggle('on', o === b); }; } };
   seg('engine', eng);
+  const engineRows = () => { const v = ($('#s-engine button.on') || {}).dataset?.v; for (const r of $$('[data-engine]')) r.classList.toggle('hidden', r.dataset.engine !== v); };
+  for (const b of $$('#s-engine button')) b.addEventListener('click', engineRows);
+  engineRows();
   seg('connection', c.connection || 'window');
   const live = (id, fmt) => { const el = $('#s-' + id); const out = () => { $(`#s-${id}-v`).textContent = fmt(el.value); }; el.oninput = out; out(); };
   live('font_px', (v) => v);
@@ -936,6 +945,19 @@ function renderSettings() {
     const r = await api.test_tv(`Bu ${px} punto. Lu, yavaşla biraz, polisler peşimizde!`, { font_px: px, box_opacity: Number($('#s-box_opacity').value) / 100, fade_ms: Number($('#s-fade_ms').value) });
     toast(r.ok ? `${px} punto örnek yazı TV'ye gönderildi` : 'Gönderilemedi; TV bağlı değil');
   };
+}
+
+// One section at a time; the log has its own tab (no Save there).
+const TABS = [['translate', 'Çeviri'], ['tv', 'TV'], ['subs', 'Altyazılar'], ['conn', 'Bağlantı'], ['version', 'Sürüm'], ['log', 'Günlük']];
+let settingsTab = 'translate';
+
+function renderTabs() {
+  const nav = $('#settings-tabs');
+  nav.innerHTML = TABS.map(([id, title]) => `<button data-t="${id}" class="${id === settingsTab ? 'on' : ''}">${esc(title)}</button>`).join('');
+  for (const b of $$('button', nav)) b.onclick = () => { settingsTab = b.dataset.t; renderTabs(); };
+  for (const c of $$('#settings [data-tab]')) c.classList.toggle('hidden', c.dataset.tab !== settingsTab);
+  $('#settings-foot').classList.toggle('hidden', settingsTab === 'log');
+  if (settingsTab === 'log') $('#log').scrollTop = $('#log').scrollHeight;
 }
 
 async function saveSettings() {
