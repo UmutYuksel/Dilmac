@@ -144,6 +144,13 @@ class InstallKind(unittest.TestCase):
 class GuiFlow(unittest.TestCase):
     """gui_web.Api: the page's Güncelle button downloads, starts the script and closes the app."""
 
+    def setUp(self):  # its log lines must not end up in the user's pc\log.txt
+        import subtitler
+
+        p = mock.patch.object(subtitler, "log", lambda msg: None)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_install_update(self):
         import gui_web
 

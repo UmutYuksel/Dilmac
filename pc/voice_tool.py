@@ -8,6 +8,7 @@
                                    app has them from the start (needs pool_admin_token and the signing key)
   py pc\\voice_tool.py upload       (once, on the PC with the WAVs) sends the voice vectors of the clips already saved here to the
                                    server; the app sends every new clip's by itself (no audio either way)
+  --root DIR                       another voices folder, e.g. the installed copy's (%LOCALAPPDATA%\\Dilmac\\voices)
 
 Where the clips come from: on a PC with the voice model (pc\\voices\\model\\) and sherpa-onnx, the WAVs in
 pc\\voices\\clips\\; on a PC without them (the Legion), or with --server, the voice vectors our PCs sent to the
@@ -172,8 +173,10 @@ def main(argv=None) -> int:
     ap.add_argument("day", nargs="?", default="", help="liste: yalnız bu günün parçaları (ör. 2026-11-24)")
     ap.add_argument("--server", action="store_true",
                     help="ses dosyaları yerine sunucudaki ses vektörleri (modeli olmayan bilgisayarda kendiliğinden)")
+    ap.add_argument("--root", default="",
+                    help="başka bir ses klasörü, ör. kurulu kopyanınki: %%LOCALAPPDATA%%\\Dilmac\\voices")
     a = ap.parse_args(argv)
-    root = paths.VOICES
+    root = Path(a.root) if a.root else paths.VOICES
     cfg, game_title, pack_ = prepare()
     # Without the voice model the clips come from the server; sherpa-onnx is then never imported (on the Legion
     # Smart App Control blocks its DLL).
