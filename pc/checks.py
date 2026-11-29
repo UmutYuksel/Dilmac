@@ -336,6 +336,63 @@ def install_tv(ip: str, log) -> bool:
                 pass
 
 
+# The Android TV app this build carries (tv/AndroidManifest.xml versionCode; a test keeps them equal).
+TV_APP_VERSION = 8
+
+
+def installed_tv_version(dumpsys: str) -> int | None:
+    """versionCode from `dumpsys package com.dilmac.tv`; None when the app is not there."""
+    import re
+
+    m = re.search(r"versionCode=(\d+)", dumpsys)
+    return int(m.group(1)) if m else None
+
+
+def update_tv_app(ip: str, log, run=subprocess.run) -> bool | None:
+    """At translation start, in the background: if the Android TV app is older than this build's, the new one goes on
+    over adb and its subtitle service starts again (without opening its screen over the game). Quiet when adb or the
+    TV's debugging permission is not there: the setup's TV step installs it then. True: updated, False: failed,
+    None: nothing to do or not possible."""
+    adb, apk = adb_path(), paths.apk()
+    if adb is None or apk is None or not ip:
+        return None
+    dest = ip if ":" in ip else f"{ip}:{ADB_PORT}"
+    pkg = "com.dilmac.tv"
+
+    def run_adb(*args, duration=30):
+        r = run([str(adb), *args], capture_output=True, text=True, timeout=duration, creationflags=_NO_WINDOW,
+                stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+        return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+    try:
+        run_adb("connect", dest, duration=10)
+        _, state = run_adb("-s", dest, "get-state", duration=10)
+        if state != "device":
+            return None  # debugging off or this PC not allowed on the TV: no prompt in the middle of a game
+        _, dump = run_adb("-s", dest, "shell", "dumpsys", "package", pkg, duration=20)
+        have = installed_tv_version(dump)
+        if have is None or have >= TV_APP_VERSION:
+            return None
+        log(f"TV uygulaması güncelleniyor ({have} → {TV_APP_VERSION})…")
+        code, output = run_adb("-s", dest, "install", "-r", str(apk), duration=120)
+        if code != 0:
+            log(f"TV uygulaması güncellenemedi: {output[-200:]}")
+            return False
+        run_adb("-s", dest, "shell", "appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "allow")
+        run_adb("-s", dest, "shell", "am", "start-foreground-service", "-n", f"{pkg}/.OverlayService")
+        log("TV uygulaması güncellendi.")
+        return True
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"TV uygulaması güncellenemedi: {e}")
+        return False
+    finally:
+        if adb.parent == paths.BUNDLE / "adb":
+            try:
+                run_adb("kill-server", duration=10)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+
 # ---------------------------------------------------------------- Remote Play
 
 def remote_play_exe() -> Path | None:

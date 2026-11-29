@@ -465,6 +465,10 @@ def open_web_tv_app(cfg: dict) -> bool:
 def make_tv_link(cfg: dict, notify=None):
     """The link the subtitles go over: TCP to the Android app, or the web server the LG app connects to."""
     if cfg.get("tv_type", "android") not in WEB_TVS:
+        import checks
+
+        # As the LG/Samsung apps are updated when they open: a newer Android TV app goes on in the background.
+        threading.Thread(target=checks.update_tv_app, args=(cfg["tv_ip"], log), daemon=True, name="tv-update").start()
         return TvLink(cfg["tv_ip"], int(cfg["tv_port"]), notify)
     import tv_web
 

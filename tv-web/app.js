@@ -17,7 +17,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.9.0';
+  var VERSION = '0.10.0';
   var OLD_SCALE = 0.8;
   var OLD_ALPHA = 0.75;
   var STORE_PC = 'dilmac.pc';
