@@ -132,6 +132,24 @@ class Cleanup(unittest.TestCase):
                              ["Dilmac-previous.exe", "apply-update.ps1", "update.log"])
 
 
+class CleanEnv(unittest.TestCase):
+    def test_onefile_variables_do_not_reach_the_new_app(self):
+        env = U.clean_env({"PATH": "C:\\x", "_PYI_APPLICATION_HOME_DIR": "C:\\Temp\\_MEI1", "_PYI_ARCHIVE_FILE": "a",
+                           "_PYI_PARENT_PROCESS_LEVEL": "1", "_MEIPASS2": "C:\\Temp\\_MEI1"})
+        self.assertEqual(env, {"PATH": "C:\\x", "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+
+    def test_apply_passes_the_clean_environment(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls = []
+            with mock.patch.dict(U.os.environ, {"_PYI_APPLICATION_HOME_DIR": "C:\\Temp\\_MEI1"}):
+                U.apply(U.Update("2026.11.30.14", "v2026.11.30.14", "", "Dilmac.exe", "0" * 64, 1),
+                        Path(d) / "Dilmac.exe", exe=Path(d) / "app" / "Dilmac.exe",
+                        popen=lambda *a, **k: calls.append(k))
+            env = calls[0]["env"]
+            self.assertNotIn("_PYI_APPLICATION_HOME_DIR", env)
+            self.assertEqual(env["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+
+
 class InstallKind(unittest.TestCase):
     def test_kinds(self):
         with tempfile.TemporaryDirectory() as d:

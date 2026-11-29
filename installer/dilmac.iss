@@ -55,7 +55,9 @@ Name: "{autodesktop}\Dilmaç"; Filename: "{app}\Dilmac.exe"; Tasks: desktopicon
 [Run]
 Filename: "{app}\Dilmac.exe"; Description: "Dilmaç'ı şimdi aç"; Flags: nowait postinstall skipifsilent
 ; The app's own updater (pc\updater.py) runs this setup silently with /relaunch=1: start the app again after it.
-Filename: "{app}\Dilmac.exe"; Flags: nowait; Check: Relaunch
+; Through Explorer, so the app starts with the desktop's environment: this setup inherited the old app's onefile
+; variables (_PYI_*), with which the new exe would look for its Python DLL in the old app's deleted _MEI folder.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\Dilmac.exe"""; Flags: nowait; Check: Relaunch
 
 [Code]
 function Relaunch: Boolean;

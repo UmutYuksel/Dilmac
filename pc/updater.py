@@ -224,6 +224,18 @@ try {
 """
 
 
+def clean_env(env: dict | None = None) -> dict:
+    """This process's environment without the onefile bootloader's variables. Inherited down the chain (script →
+    setup → new app), they make the new exe think it is already unpacked and load python3xx.dll from this app's
+    _MEI folder, which is gone by then ("Failed to load Python DLL")."""
+    env = dict(os.environ if env is None else env)
+    for k in list(env):
+        if k.upper().startswith("_PYI_") or k.upper() in ("_MEIPASS2", "_MEIPASS"):
+            del env[k]
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # PyInstaller 6.9+: a new instance starts from scratch
+    return env
+
+
 def apply(update: Update, file: Path, exe: Path | None = None, popen=subprocess.Popen) -> None:
     """Starts the script that installs the update once this app has exited; the caller closes the app next."""
     exe = exe or Path(sys.executable)
@@ -235,4 +247,4 @@ def apply(update: Update, file: Path, exe: Path | None = None, popen=subprocess.
             "-File", str(script), "-Kind", kind, "-Package", str(file), "-Target", str(exe),
             "-Old", str(file.parent / "Dilmac-previous.exe"), "-Pids", ",".join(map(str, pids))]
     flags = 0x00000200 | 0x08000000  # CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW (it outlives this app)
-    popen(args, creationflags=flags, close_fds=True, cwd=str(file.parent))
+    popen(args, creationflags=flags, close_fds=True, cwd=str(file.parent), env=clean_env())
