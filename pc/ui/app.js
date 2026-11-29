@@ -17,7 +17,8 @@ let currentEn = '';
 // ------------------------------------------------------------ icons
 
 const ICONS = {
-  logo: '<svg viewBox="0 0 32 32"><path d="M6 8.5A3.5 3.5 0 0 1 9.5 5h13A3.5 3.5 0 0 1 26 8.5v9a3.5 3.5 0 0 1-3.5 3.5H14l-5 4.5V21h0.5A3.5 3.5 0 0 1 6 17.5z" fill="#fff"/><text x="16" y="16.6" font-size="8.5" font-weight="800" text-anchor="middle" fill="#b04dff" font-family="Segoe UI">TR</text></svg>',
+  // pc/logo.py's bubble on the .logo square's gradient (unit 100 = the square's side).
+  logo: '<svg viewBox="0 0 100 100"><rect x="17" y="22" width="66" height="48" rx="14" fill="#fff"/><path d="M28 68h18L27 84z" fill="#fff"/><rect x="29" y="35.5" width="42" height="7.5" rx="3.75" fill="#8a48ff"/><rect x="36" y="50" width="28" height="7.5" rx="3.75" fill="#ff4f96"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
   pad: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M7 9h4M9 7v4M15 10h.01M18 9h.01"/><path d="M6.5 5h11a4.5 4.5 0 0 1 4.4 5.5l-1.1 5A3.5 3.5 0 0 1 14.9 17l-1.4-2h-3l-1.4 2a3.5 3.5 0 0 1-5.9-1.5l-1.1-5A4.5 4.5 0 0 1 6.5 5z"/></svg>',

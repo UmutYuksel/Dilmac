@@ -36,22 +36,8 @@ New-Item -ItemType Directory -Path $work, "$work\res\drawable", "$work\classes",
 Copy-Item "$PSScriptRoot\AndroidManifest.xml" $work
 Copy-Item "$PSScriptRoot\src" $work -Recurse
 
-# Make the icon and the TV home screen banner
-Add-Type -AssemblyName System.Drawing
-function New-Png([string]$Path, [int]$W, [int]$H, [string]$Text, [float]$Size) {
-    $bmp = New-Object System.Drawing.Bitmap $W, $H
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
-    $g.Clear([System.Drawing.Color]::FromArgb(255, 0, 70, 160))
-    $font = New-Object System.Drawing.Font "Segoe UI", $Size, ([System.Drawing.FontStyle]::Bold)
-    $fmt = New-Object System.Drawing.StringFormat
-    $fmt.Alignment = "Center"; $fmt.LineAlignment = "Center"
-    $g.DrawString($Text, $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 0, 0, $W, $H), $fmt)
-    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose()
-}
-New-Png "$work\res\drawable\banner.png" 320 180 "Dilmaç" 30
-New-Png "$work\res\drawable\icon.png" 192 192 "TR" 64
+# The icon and the TV home screen banner (drawn by pc\logo.py, committed in tv\res)
+Copy-Item "$PSScriptRoot\res\icon.png", "$PSScriptRoot\res\banner.png" "$work\res\drawable"
 
 Write-Host "1/5 resources"
 Invoke-Tool "$bt\aapt2.exe" @("compile", "--dir", "$work\res", "-o", "$work\res.zip")

@@ -73,23 +73,10 @@ def web_version() -> str:
 
 
 def _icon_png(size: int) -> bytes:
-    """The app icon: dark blue, two subtitle bars and "TR" (like the PC app's icon)."""
-    from PIL import Image, ImageDraw, ImageFont
+    """The app icon (logo.py), square: the TV's launcher frames it."""
+    import logo
 
-    k = size / 256
-    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=round(52 * k), fill=(0, 55, 145))
-    d.rounded_rectangle([44 * k, 150 * k, 212 * k, 172 * k], radius=round(11 * k), fill=(255, 255, 255))
-    d.rounded_rectangle([72 * k, 190 * k, 184 * k, 210 * k], radius=round(10 * k), fill=(170, 200, 255))
-    try:
-        font = ImageFont.truetype(r"C:\Windows\Fonts\segoeuib.ttf", round(92 * k))
-    except OSError:
-        font = ImageFont.load_default()
-    d.text((size / 2, 82 * k), "TR", font=font, fill=(255, 255, 255), anchor="mm")
-    out = io.BytesIO()
-    im.save(out, "PNG")
-    return out.getvalue()
+    return logo.png(logo.icon(size, rounded=False))
 
 
 def _targz(entries: list[tuple[str, bytes | None]], mtime: int) -> bytes:

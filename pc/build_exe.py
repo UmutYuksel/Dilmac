@@ -28,8 +28,6 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
-
 PC = Path(__file__).resolve().parent
 PROJECT = PC.parent
 WORK_DIR = Path(os.environ.get("LOCALAPPDATA", PC)) / "dilmac-exe"
@@ -37,19 +35,11 @@ APP_NAME = "Dilmac"
 
 
 def make_icon(dest: Path) -> None:
-    """App icon: dark blue background, two subtitle lines and 'TR'."""
-    dims = 256
-    im = Image.new("RGBA", (dims, dims), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle([8, 8, dims - 8, dims - 8], radius=52, fill=(0, 55, 145))
-    d.rounded_rectangle([44, 150, 212, 172], radius=11, fill=(255, 255, 255))
-    d.rounded_rectangle([72, 190, 184, 210], radius=10, fill=(170, 200, 255))
-    try:
-        font = ImageFont.truetype(r"C:\Windows\Fonts\segoeuib.ttf", 92)
-    except OSError:
-        font = ImageFont.load_default()
-    d.text((dims / 2, 82), "TR", font=font, fill=(255, 255, 255), anchor="mm")
-    im.save(dest, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    """App icon (logo.py)."""
+    sys.path.insert(0, str(PC))
+    import logo
+
+    logo.save_ico(dest)
 
 
 def find_platform_tools() -> Path | None:
