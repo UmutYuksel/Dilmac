@@ -23,13 +23,13 @@ import java.net.NetworkInterface;
 import java.util.Collections;
 
 /** Status screen: whether subtitles can be shown, the TV's address, a test button. Starts the service when opened.
- *  The look follows the PC app (pc/ui): deep purple, violet-to-pink accents, the logo from pc/logo.py. */
+ *  The look follows the PC app (pc/ui): calm dark grey, one soft violet accent, the logo from pc/logo.py. */
 public class MainActivity extends Activity {
-    private static final int BG_TOP = Color.rgb(31, 22, 48), BG_BOTTOM = Color.rgb(18, 13, 28);
-    private static final int PANEL = Color.rgb(38, 29, 57), LINE = Color.rgb(53, 42, 79);
-    private static final int VIOLET = Color.rgb(157, 92, 255), PINK = Color.rgb(255, 95, 162);
-    private static final int DIM = Color.rgb(171, 159, 196), FAINT = Color.rgb(113, 103, 137);
-    private static final int OK = Color.rgb(61, 220, 151), WARN = Color.rgb(255, 184, 77);
+    private static final int BG = Color.rgb(19, 19, 23);
+    private static final int PANEL = Color.rgb(34, 34, 41), LINE = Color.rgb(45, 45, 54);
+    private static final int ACCENT = Color.rgb(143, 122, 230);
+    private static final int DIM = Color.rgb(161, 161, 174), FAINT = Color.rgb(109, 109, 122);
+    private static final int OK = Color.rgb(76, 195, 138), WARN = Color.rgb(227, 169, 72);
 
     private TextView state, detail;
 
@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
         root.setPadding(dp(60), dp(40), dp(60), dp(40));
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{BG_TOP, BG_BOTTOM}));
+        root.setBackgroundColor(BG);
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.icon);
@@ -141,7 +141,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    /** A pill button: dark when idle, the violet-to-pink gradient when the remote's focus is on it. */
+    /** A pill button: dark when idle, the soft violet when the remote's focus is on it. */
     private Button button(String label) {
         Button b = new Button(this);
         b.setText(label);
@@ -150,7 +150,8 @@ public class MainActivity extends Activity {
         b.setTextColor(Color.WHITE);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setPadding(dp(28), dp(12), dp(28), dp(12));
-        GradientDrawable focused = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{VIOLET, PINK});
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(ACCENT);
         focused.setCornerRadius(dp(30));
         GradientDrawable idle = new GradientDrawable();
         idle.setColor(PANEL);

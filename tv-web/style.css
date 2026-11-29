@@ -83,9 +83,9 @@ html, body {
   top: 40px;
   padding: 18px 26px;
   border-radius: 18px;
-  border: 2px solid rgba(177, 108, 255, 0.45);
-  background: rgba(22, 15, 36, 0.92);
-  color: #ece6f7;
+  border: 1px solid rgba(143, 122, 230, 0.35);
+  background: rgba(19, 19, 23, 0.92);
+  color: #ececf1;
   font-size: 26px;
   line-height: 1.45;
   opacity: 0;
@@ -113,21 +113,21 @@ html, body {
   font-weight: 700;
   color: #fff;
   padding-left: 18px;
-  border-left: 6px solid #d062ff;
+  border-left: 5px solid #8f7ae6;
 }
 
 .status-hint {
   margin-top: 6px;
-  color: #ab9fc4;
+  color: #a1a1ae;
   font-size: 22px;
 }
 
 .ok {
-  color: #3ddc97;
+  color: #4cc38a;
 }
 
 .warn {
-  color: #ffb84d;
+  color: #e3a948;
 }
 
 .toast {
@@ -136,9 +136,8 @@ html, body {
   top: 40px;
   padding: 12px 24px;
   border-radius: 14px;
-  background: #b16cff;
-  background: -webkit-linear-gradient(left, #9d5cff, #ff5fa2);
-  background: linear-gradient(90deg, #9d5cff, #ff5fa2);
+  border: 1px solid rgba(143, 122, 230, 0.35);
+  background: rgba(19, 19, 23, 0.92);
   color: #fff;
   font-size: 30px;
   opacity: 0;

@@ -848,7 +848,7 @@ def main(start: bool = False) -> None:
     bridge = Bridge()
     api = Api(bridge)
     window = webview.create_window("Dilmaç", url=(UI_DIR / "index.html").as_uri(), js_api=api,
-                                   width=1280, height=840, min_size=(1040, 700), background_color="#120d1c")
+                                   width=1280, height=840, min_size=(1040, 700), background_color="#131317")
     bridge.window = window
 
     def loaded():
