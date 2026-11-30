@@ -268,7 +268,7 @@ def canonical_name(name: str, known=()) -> str:
     return plain.title() if plain.isupper() and len(plain) > 2 else plain
 
 
-def split_speaker(text: str, known=()) -> tuple[str | None, str]:
+def split_speaker(text: str, known=(), _inner: bool = False) -> tuple[str | None, str]:
     """'JASON: Gidelim.' -> ('Jason', 'Gidelim.'). The name is at most three words; the first is capitalized, the
     others may be lower case ('Security guard') unless they make it a sentence ('Here's the thing: ...'). known:
     character names, a misread name is mapped to them (canonical_name)."""
@@ -282,7 +282,9 @@ def split_speaker(text: str, known=()) -> tuple[str | None, str]:
     if len(name) > 24:
         return None, text
     if strip_marks(name).rstrip(".") in {"Dr", "Mr", "Mrs", "Ms"}:  # "Dr:Merle: Hmm..." (the dot read as a colon)
-        inner, body = split_speaker(m.group(2), known)
+        if _inner:  # one level only: "Dr:Dr:Dr:..." from the pool must not recurse
+            return None, text
+        inner, body = split_speaker(m.group(2), known, _inner=True)
         if inner and " " not in inner:
             return canonical_name(f"{strip_marks(name).rstrip('.')}. {inner}", known), body
         return None, text

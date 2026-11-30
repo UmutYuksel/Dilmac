@@ -85,6 +85,13 @@ class SpeakerTest(unittest.TestCase):
         self.assertEqual(M.speaker_label("Police Officer"), "police")
         self.assertEqual(M.speaker_label("Dr. Merle"), "Dr. Merle")
 
+    def test_hostile_pool_line(self):
+        """Pool lines come from anyone: a crafted line must neither recurse nor take long."""
+        self.assertIsNone(M.split_speaker("Dr:" * 5000 + " x")[0])
+        self.assertEqual(M.split_speaker("Dr:Dr:Merle: Hmm..."), (None, "Dr:Dr:Merle: Hmm..."))
+        for t in ["A'" * 10000, "Ab:" + " ." * 10000, "•" * 20000 + "Ab: x", "Ab " * 7000 + ":"]:
+            M.split_speaker(t, ["Lucia"] * 300)
+
     def test_sentence_with_colon_is_not_a_name(self):
         for t in ["Here's the thing: we go.", "Listen up: we go.", "Look: there.", "I think: no.",
                   "book: S'goin' on, man?", "Ow! Okay, okay: Ugh..."]:
