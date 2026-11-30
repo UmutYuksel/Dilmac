@@ -206,22 +206,127 @@ def ends_with_punct(text: str) -> bool:
 
 # ---------------------------------------------------------------- speaker name and sentences
 
-_SPEAKER = re.compile(r"^\s*([A-Z][A-Za-z'’.\-]*(?:\s+[A-Z][A-Za-z'’.\-]*){0,2})\s*:\s+(\S.*)$")
+_NAME_WORD = r"[^\W\d_][^\W\d_'’.\-]*(?:['’.\-][^\W\d_]*)*"
+# OCR often loses the space after the colon or reads a dot / dash there ("Lucia:Neah", "Mia:-No more lies.").
+_SPEAKER = re.compile(r"^\s*(" + _NAME_WORD + r"(?:\s+" + _NAME_WORD + r"){0,2})\s*:\s*[.,;•«»\-–]*\s*(\S.*)$")
+# ...and reads a bullet or quote before the name ("•Mia: Okay.", "'Tyrone: Later.").
+_LEAD_JUNK = re.compile(r"^[^\w(]{1,3}\s*")
 _CLOCK = re.compile(r"^\d{1,2}:\d{2}")
+# Words that make "X y: ..." a sentence rather than a name ("Here's the thing: ...", "Listen up: ...").
+_NOT_NAME = {
+    "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them", "my", "your", "our", "their",
+    "the", "a", "an", "this", "that", "these", "those", "here", "there", "what", "why", "how", "who", "where",
+    "when", "is", "are", "was", "were", "be", "do", "does", "did", "have", "has", "and", "or", "but", "so", "if",
+    "of", "to", "for", "with", "on", "at", "up", "out", "now", "just", "thing", "things", "one", "more", "look",
+    "listen", "remember", "rule", "point", "problem", "question", "answer", "truth", "deal", "plan", "news", "note",
+    "warning", "reminder", "tip", "objective", "hint", "time", "all", "first", "second", "last", "next", "step",
+}
+# "In Spanish: ..." is the game saying which language was spoken, not a speaker.
+LANGUAGES = {
+    "spanish": "İspanyolca", "french": "Fransızca", "german": "Almanca", "italian": "İtalyanca",
+    "portuguese": "Portekizce", "russian": "Rusça", "chinese": "Çince", "japanese": "Japonca", "korean": "Korece",
+    "arabic": "Arapça", "creole": "Kreolce", "haitian creole": "Haiti Kreolcesi", "english": "İngilizce",
+}
 
 
-def split_speaker(text: str) -> tuple[str | None, str]:
-    """'JASON: Gidelim.' -> ('JASON', 'Gidelim.'). The name is at most three words, each capitalized."""
+def strip_marks(text: str) -> str:
+    """'Jåson' -> 'Jason': accents dropped. OCR puts them on colored names that have none."""
+    d = unicodedata.normalize("NFKD", text)
+    return unicodedata.normalize("NFC", "".join(c for c in d if not unicodedata.combining(c)))
+
+
+def language_tag(name: str | None) -> str | None:
+    """'In Spanish' -> 'İspanyolca'; None if name is not a language tag."""
+    m = re.fullmatch(r"In\s+(.+)", strip_marks(name or ""), re.IGNORECASE)
+    return LANGUAGES.get(m.group(1).casefold()) if m else None
+
+
+def _name_key(name: str) -> str:
+    return ocr_key(strip_marks(name))
+
+
+def canonical_name(name: str, known=()) -> str:
+    """The speaker name as it should be: the known character it was misread from ('Luciå', 'I ucia', 'LUCIA' ->
+    'Lucia'), otherwise without OCR's accents."""
+    plain = strip_marks(name)
+    if language_tag(plain):
+        return plain
+    k = _name_key(plain)
+    best, score = None, 0.0
+    for cand in known:
+        kc = _name_key(cand)
+        if not kc:
+            continue
+        if kc == k:
+            return cand
+        if min(len(k), len(kc)) >= 4:
+            s = difflib.SequenceMatcher(None, k, kc, autojunk=False).ratio()
+            if s > score:
+                best, score = cand, s
+    if best is not None and score >= 0.8:
+        return best
+    return plain.title() if plain.isupper() and len(plain) > 2 else plain
+
+
+def split_speaker(text: str, known=()) -> tuple[str | None, str]:
+    """'JASON: Gidelim.' -> ('Jason', 'Gidelim.'). The name is at most three words; the first is capitalized, the
+    others may be lower case ('Security guard') unless they make it a sentence ('Here's the thing: ...'). known:
+    character names, a misread name is mapped to them (canonical_name)."""
     text = normalize_text(text)
     if _CLOCK.match(text):
         return None, text
-    m = _SPEAKER.match(text)
+    m = _SPEAKER.match(text) or _SPEAKER.match(_LEAD_JUNK.sub("", text))
     if not m:
         return None, text
     name = m.group(1).strip()
     if len(name) > 24:
         return None, text
-    return name, m.group(2).strip()
+    if strip_marks(name).rstrip(".") in {"Dr", "Mr", "Mrs", "Ms"}:  # "Dr:Merle: Hmm..." (the dot read as a colon)
+        inner, body = split_speaker(m.group(2), known)
+        if inner and " " not in inner:
+            return canonical_name(f"{strip_marks(name).rstrip('.')}. {inner}", known), body
+        return None, text
+    if not name[0].isupper():  # "lucia: Gary." only for a known character
+        return (canonical_name(name, known), m.group(2).strip()) if canonical_name(name, known) in known \
+            else (None, text)
+    if not language_tag(name):
+        ws = name.split()
+        merged = None
+        if len(ws) == 2 and ws[0] in {"I", "l", "|"} and ws[1][:1].islower():
+            merged = canonical_name("L" + ws[1], known)  # "I ucia": OCR split the L of "Lucia" off
+            if merged not in known:
+                merged = None
+        titled = len(ws) >= 2 and all(w[0].isupper() for w in ws)  # "The Bartender" is a name
+        if merged is None and not titled and any(strip_marks(w).casefold().strip(".'’") in _NOT_NAME for w in ws):
+            return None, text
+        name = merged or name
+    return canonical_name(name, known), m.group(2).strip()
+
+
+_ROLE_WORDS = {
+    "staff", "member", "guard", "security", "worker", "local", "locals", "clerk", "cashier", "customer", "bouncer",
+    "driver", "man", "woman", "guy", "girl", "boy", "kid", "stranger", "bystander", "pedestrian", "resident",
+    "neighbor", "waiter", "waitress", "bartender", "employee", "manager", "attendant", "vendor", "dealer", "thug",
+    "goon", "gangster", "biker", "tourist", "civilian", "passenger", "caller", "voice", "crowd", "people", "group",
+    "mechanic", "receptionist", "nurse", "patron", "owner", "shopkeeper", "teller", "homeless", "drunk", "old",
+    "young", "angry", "random",
+}
+_POLICE_WORDS = {"cop", "cops", "police", "officer", "deputy", "trooper", "sheriff", "dispatcher", "dispatch", "swat"}
+
+
+def _role_word(w: str, words: set[str]) -> bool:
+    w = strip_marks(w).casefold().strip(".'’")
+    return w in words or (len(w) >= 4 and any(
+        len(r) >= 4 and difflib.SequenceMatcher(None, w, r, autojunk=False).ratio() >= 0.8 for r in words))
+
+
+def speaker_label(name: str) -> str:
+    """The speaker label for an on-screen name: a role ('Staff Member', 'Security guard') is one of many voices, so
+    'pedestrian' ('police' for an officer); a person keeps the name."""
+    ws = name.split()
+    if ws and all(_role_word(w, _ROLE_WORDS | _POLICE_WORDS) for w in ws):
+        return "police" if any(_role_word(w, _POLICE_WORDS) for w in ws) else "pedestrian"
+    return name
 
 
 _ABBREV = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|Lt|Sgt|Capt|Det|Off)\.$", re.IGNORECASE)

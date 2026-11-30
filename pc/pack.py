@@ -143,6 +143,7 @@ class Pack:
         self.hashed_ocr: dict[str, int] = {}
         self.minhashes: dict[int, tuple[int, bytes]] = {}  # pair index -> (ocr_key length, MinHash)
         self.lsh: dict[bytes, list[int]] = defaultdict(list)
+        self._characters: tuple[int, list[str]] = (-1, [])  # (len(speakers) it was made for, names)
         self.add(lines_ or {}, speaker_labels)
 
     def __len__(self) -> int:
@@ -271,17 +272,30 @@ class Pack:
         i = self._index_of(text)
         return self.speakers.get(i) if i is not None else None
 
-    def speaker_by_sentence(self, text: str) -> str | None:
+    def characters(self) -> list[str]:
+        """Named speakers of the pack (not the group labels "pedestrian", "police")."""
+        if self._characters[0] != len(self.speakers):
+            names = sorted({s for s in self.speakers.values() if s[:1].isupper()})
+            self._characters = (len(self.speakers), names)
+        return self._characters[1]
+
+    def speaker_by_sentence(self, text: str, known=()) -> str | None:
         """speaker(); if the whole line is not in the pack (the game showed two sentences in one subtitle, the pack has them
-        separately) it is looked up sentence by sentence, the first known speaker. A speaker name like "JASON:" is
-        dropped from the start."""
+        separately) it is looked up sentence by sentence, the first known speaker. A speaker name the game shows
+        ("JASON: ...", "Jåson: ...") is the label when it is a character the pack knows or the pack has no label; a role
+        ("Staff Member") becomes "pedestrian"."""
+        chars = [*self.characters(), *known]
+        name, body = M.split_speaker(text, chars)
+        if name and M.language_tag(name):
+            name = None
         speaker = self.speaker(text)
         if speaker is None:
-            _, body = M.split_speaker(text)
             for piece_ in M.chunk_sentences(M.split_sentences(body)) or [body]:
                 speaker = self.speaker(piece_)
                 if speaker:
                     break
+        if name and (speaker is None or name in chars):
+            return M.speaker_label(name)
         return speaker
 
     def _fuzzy(self, text: str, ocr_k: str) -> int | None:

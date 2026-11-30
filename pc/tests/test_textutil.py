@@ -56,7 +56,39 @@ class LexiconTest(unittest.TestCase):
 
 class SpeakerTest(unittest.TestCase):
     def test_uppercase_name(self):
-        self.assertEqual(M.split_speaker("JASON: Let's go."), ("JASON", "Let's go."))
+        self.assertEqual(M.split_speaker("JASON: Let's go."), ("Jason", "Let's go."))
+
+    # GTA VI writes the name in color; OCR puts accents on it and reads junk around it.
+    KNOWN = ["Lucia", "Jason", "Dre'Quan"]
+
+    def test_colored_name_misread(self):
+        self.assertEqual(M.split_speaker("Jåson: Oh, goddammit...", self.KNOWN), ("Jason", "Oh, goddammit..."))
+        self.assertEqual(M.split_speaker("Låcia: Ma?", self.KNOWN), ("Lucia", "Ma?"))
+        self.assertEqual(M.split_speaker("I ucia: Yeah, yeah.", self.KNOWN), ("Lucia", "Yeah, yeah."))
+        self.assertEqual(M.split_speaker("lucia: Gary.", self.KNOWN), ("Lucia", "Gary."))
+        self.assertEqual(M.split_speaker("Dr. Mérle: Hmm..."), ("Dr. Merle", "Hmm..."))
+        self.assertEqual(M.split_speaker("Dr:Merle: Hmm..."), ("Dr. Merle", "Hmm..."))
+
+    def test_junk_around_name(self):
+        self.assertEqual(M.split_speaker("•Mia: Okay."), ("Mia", "Okay."))
+        self.assertEqual(M.split_speaker("'Tyrone: Later."), ("Tyrone", "Later."))
+        self.assertEqual(M.split_speaker("Lucia:Neah, mm-hmm.", self.KNOWN), ("Lucia", "Neah, mm-hmm."))
+        self.assertEqual(M.split_speaker("Mia:-No more lies."), ("Mia", "No more lies."))
+
+    def test_role_and_language(self):
+        self.assertEqual(M.split_speaker("Security guard: Stop!"), ("Security guard", "Stop!"))
+        self.assertEqual(M.split_speaker("In Spanish: Fuck you!"), ("In Spanish", "Fuck you!"))
+        self.assertEqual(M.language_tag("In Spanish"), "İspanyolca")
+        self.assertIsNone(M.language_tag("Lucia"))
+        self.assertEqual(M.speaker_label("Ståff Member"), "pedestrian")
+        self.assertEqual(M.speaker_label("Security guard"), "pedestrian")
+        self.assertEqual(M.speaker_label("Police Officer"), "police")
+        self.assertEqual(M.speaker_label("Dr. Merle"), "Dr. Merle")
+
+    def test_sentence_with_colon_is_not_a_name(self):
+        for t in ["Here's the thing: we go.", "Listen up: we go.", "Look: there.", "I think: no.",
+                  "book: S'goin' on, man?", "Ow! Okay, okay: Ugh..."]:
+            self.assertIsNone(M.split_speaker(t, self.KNOWN)[0], t)
 
     def test_two_word_name(self):
         self.assertEqual(M.split_speaker("Cal Hampton: Hey."), ("Cal Hampton", "Hey."))

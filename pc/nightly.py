@@ -115,7 +115,7 @@ def run(cfg: dict, log=_log_default, max_per_game: int = MAX_PER_GAME, quiet: bo
         t0 = time.monotonic()
         for line in lines[:max_per_game]:
             # "JASON: ..." -> the line without the name (the app looks packs up without it).
-            en = M.split_speaker(M.normalize_text(line["en"]))[1]
+            en = M.split_speaker(line["en"], pack_.characters() if pack_ is not None else ())[1]
             if pack_ is not None and pack_.lookup(en):
                 known.append(line["id"])
                 continue

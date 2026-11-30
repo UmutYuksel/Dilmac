@@ -128,8 +128,8 @@ def from_pool(cfg: dict, game_title: str, log=print) -> list[dict]:
         log(f"Havuzda bekleyen satırlar okunamadı ({e}).")
         waiting = []
     waiting.sort(key=lambda x: (-int(x.get("installs") or 1), int(x.get("id") or 0)))
-    out += [{"en": M.split_speaker(M.normalize_text(w["en"]))[1], "track": w.get("track") or "speech"} for w in waiting]
-    return out
+    out += [{"en": M.normalize_text(w["en"]), "track": w.get("track") or "speech"} for w in waiting]
+    return out  # the speaker name is split off in pool_scenes (it knows the pack's characters)
 
 
 def pool_scenes(entries: list[dict], pack_: Pack | None, lexicon: M.Lexicon, seen: set[str],
@@ -137,8 +137,10 @@ def pool_scenes(entries: list[dict], pack_: Pack | None, lexicon: M.Lexicon, see
     """The pool's lines not in the hand-made pack (and not already pending from the sessions, nor skipped), in
     groups."""
     chosen: dict[str, dict] = {}
+    chars = pack_.characters() if pack_ is not None else []
     for r in entries:
-        en = M.normalize_text(r["en"])
+        # "Jåson: Oh..." -> "Oh..." with speaker "Jason": the pack is keyed without the name (the app looks it up so).
+        name, en = M.split_speaker(r["en"], chars)
         k = M.ocr_key(en)
         if len(M.text_key(en)) < 2 or k in seen or M.text_key(en) in skipped:
             continue
@@ -151,8 +153,11 @@ def pool_scenes(entries: list[dict], pack_: Pack | None, lexicon: M.Lexicon, see
             chosen[k] = {"en": en, "track": r.get("track", "speech"), "from": "havuz"}
             if r.get("draft"):
                 chosen[k]["draft"] = r["draft"]
+            prev = chosen[k]
         elif r.get("draft") and "draft" not in prev:
             prev["draft"] = r["draft"]
+        if name and not M.language_tag(name) and "speaker" not in prev:
+            prev["speaker"] = M.speaker_label(name)
     items = list(chosen.values())
     return [items[i:i + POOL_SCENE] for i in range(0, len(items), POOL_SCENE)]
 
@@ -171,8 +176,14 @@ def prune_pool(cfg: dict, game_title: str, names: list[str] | None, drop: list[s
         if M.text_key(data.get("game", "")) != M.text_key(game_title):
             continue
         lines_ = data.get("lines") or {}
-        keep = {en: tr for en, tr in lines_.items()
-                if M.text_key(en) not in drop_keys and not (pack_ is not None and pack_.lookup(en))}
+        chars = pack_.characters() if pack_ is not None else []
+
+        def kept(en: str) -> bool:
+            body = M.split_speaker(en, chars)[1]  # an old pool line may still carry the name ("Jåson: ...")
+            return not ({M.text_key(en), M.text_key(body)} & drop_keys) and not (
+                pack_ is not None and (pack_.lookup(en) or pack_.lookup(body)))
+
+        keep = {en: tr for en, tr in lines_.items() if kept(en)}
         if len(keep) == len(lines_):
             continue
         data = {**data, "lines": keep, "updated": time.strftime("%Y-%m-%d")}
@@ -191,7 +202,7 @@ def pending_lines(lines_: list[dict], pack_: Pack | None, lexicon: M.Lexicon,
         if last_t is not None and r["t"] - last_t > SCENE_GAP_SECONDS:
             scene += 1
         last_t = r["t"]
-        _, body = M.split_speaker(r["en"])
+        _, body = M.split_speaker(r["en"], pack_.characters() if pack_ is not None else ())
         for piece_ in M.chunk_sentences(M.split_sentences(body)) or [body]:
             if len(M.text_key(piece_)) < 2 or lexicon.is_garbled(piece_) or lexicon.is_turkish(piece_):
                 continue
@@ -338,7 +349,8 @@ def main() -> None:
     for i, s in enumerate(scenes, 1):
         print(f"\n== Sahne {i}" + (" (havuz)" if s and s[0].get("from") == "havuz" else ""))
         for r in s:
-            print(("[görev] " if r["track"] == "objective" else "") + r["en"]
+            print(("[görev] " if r["track"] == "objective" else "") + (f"({r['speaker']}) " if r.get("speaker") else "")
+                  + r["en"]
                   + (f"   [Gemma: {r['draft']}]" if r.get("draft") else ""))
     print(f"\n{n} bekleyen satır, {len(scenes)} sahne -> {PENDING}", file=sys.stderr)
 

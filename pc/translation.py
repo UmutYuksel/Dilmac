@@ -283,14 +283,25 @@ class Translator:
 
     last_source = ""
 
+    def known_names(self) -> list[str]:
+        """Character names a misread speaker name is mapped to: the pack's speakers, the glossary's names, the names
+        seen so far (the first reading of a new name counts; "Dr. Mérle" and "Dr. Merlé" end up the same)."""
+        out = list(self.pack_.characters()) if self.pack_ is not None and hasattr(self.pack_, "characters") else []
+        if self.glossary:
+            out += [a for a in self.glossary.keep_names if a not in out]
+        return out + [a for a in self.names if a not in out]
+
     def translate(self, text: str) -> tuple[str, str]:
         """(translation, source). A translation of '-' means the line was taken for junk."""
-        name, body = M.split_speaker(text)
-        if name and name not in self.names and name.casefold() not in {"you", "me"}:
-            self.names.append(name.title() if name.isupper() else name)
+        name, body = M.split_speaker(text, self.known_names())
+        shown = M.language_tag(name) or name  # "In Spanish: ..." -> "İspanyolca: ..."
+        if shown != name:
+            name = None  # a language, not a speaker: not a name to keep, not the "Speaker" of the prompt
+        elif name and name not in self.names and name.casefold() not in {"you", "me"}:
+            self.names.append(name)
 
         def label_for(tr: str) -> str:
-            return f"{name}: {tr}" if name and tr != "-" else tr
+            return f"{shown}: {tr}" if shown and tr != "-" else tr
 
         if self.glossary and (ready := self.glossary.ready(body)):
             return label_for(ready), "sözlük"

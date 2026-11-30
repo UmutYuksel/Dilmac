@@ -59,6 +59,17 @@ class PackTest(unittest.TestCase):
         self.assertEqual(p.speaker_by_sentence("LUCIA: Meet me at the trailer."), "Lucia")
         self.assertIsNone(p.speaker_by_sentence("Nothing anybody knows about at all."))
 
+    def test_speaker_from_on_screen_name(self):
+        """The name the game shows labels the line (voice profiles learn from it), mapped to the pack's character."""
+        p = Pack("x", PACK_LINES, {"Meet me at the trailer.": "Lucia", "Don't get cute.": "pedestrian"})
+        self.assertEqual(p.characters(), ["Lucia"])
+        self.assertEqual(p.speaker_by_sentence("Luciå: Nothing anybody knows about at all."), "Lucia")
+        self.assertEqual(p.speaker_by_sentence("Mia: Nothing anybody knows about at all."), "Mia")
+        self.assertEqual(p.speaker_by_sentence("Ståff Member: Nothing anybody knows about."), "pedestrian")
+        self.assertEqual(p.speaker_by_sentence("Mia: Meet me at the trailer."), "Lucia")  # the pack's label wins
+        self.assertEqual(p.speaker_by_sentence("Luciå: Don't get cute."), "Lucia")  # ...unless the name is a character
+        self.assertIsNone(p.speaker_by_sentence("In Spanish: Nothing anybody knows about at all."))
+
     def test_similar(self):
         samples = self.p.similar("Don't get cute with me.")
         self.assertEqual(samples[0], ("Don't get cute.", "Akıllılık etme."))

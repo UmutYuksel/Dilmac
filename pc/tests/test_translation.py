@@ -71,11 +71,23 @@ class TranslatorTest(unittest.TestCase):
     def test_speaker_name_kept_and_listed(self):
         c = FakeTranslator({"Where's Lucia?": "Lucia nerede?", "Ask Jason.": "Jason'a sor."})
         tr, _ = c.translate("JASON: Where's Lucia?")
-        self.assertEqual(tr, "JASON: Lucia nerede?")
-        self.assertIn("Speaker: JASON", c.reqs[0])
+        self.assertEqual(tr, "Jason: Lucia nerede?")
+        self.assertIn("Speaker: Jason", c.reqs[0])
         self.assertIn("Lucia", c.reqs[0].split("Keep exactly as written (names): ")[1].split("\n")[0])
         c.translate("Ask Jason.")
         self.assertIn("Jason", c.reqs[1].split("Keep exactly as written (names): ")[1].split("\n")[0])
+
+    def test_misread_name_and_language_tag(self):
+        """The colored name read with accents goes neither to the model nor to the cache key; "In Spanish" is shown in
+        Turkish and is not a speaker."""
+        c = FakeTranslator({"Where's Lucia?": "Lucia nerede?", "Fuck you!": "Siktir git!"})
+        self.assertEqual(c.translate("Jåson: Where's Lucia?")[0], "Jason: Lucia nerede?")
+        self.assertEqual(c.translate("Jasön: Where's Lucia?"), ("Jason: Lucia nerede?", "önbellek"))
+        self.assertEqual(len(c.reqs), 1)
+        self.assertNotIn("Jåson", c.reqs[0])
+        self.assertEqual(c.translate("In Spanish: Fuck you!")[0], "İspanyolca: Siktir git!")
+        self.assertNotIn("Speaker:", c.reqs[1])
+        self.assertNotIn("In Spanish", c.names)
 
     def test_glossary_line_skips_model(self):
         c = FakeTranslator({})
