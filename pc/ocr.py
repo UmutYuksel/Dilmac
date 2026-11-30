@@ -321,12 +321,14 @@ def bounding(lines_: list[OcrLine]) -> Box | None:
 def split_into_blocks(rows_: list[OcrLine], step: float) -> list[Block]:
     """Splits speech rows into separate subtitles. In GTA VI the wrapped rows of one long subtitle sit close together (top
     edges ~0.044 of the frame apart); separate overlapping subtitles have a wider gap (~0.053): an NPC shouting, the
-    next line. The top edge is used; the middle moves with descending letters."""
+    next line. The top edge is used; the middle moves with descending letters. The gaps differ by less than the
+    measurement varies from frame to frame, so a row that starts with a speaker name ("Stranger: Move!") always starts
+    a new subtitle: a wrapped row never does."""
     if not rows_:
         return []
     groups = [[rows_[0]]]
     for prev, s in zip(rows_, rows_[1:]):
-        if step > 0 and s.y - prev.y > step:
+        if step > 0 and (s.y - prev.y > step or M.split_speaker(s.txt)[0] is not None):
             groups.append([s])
         else:
             groups[-1].append(s)

@@ -40,6 +40,20 @@ class SplitBlocksTest(unittest.TestCase):
                              row_("away.", 0.886)], 0.049)
         self.assertEqual([x.line_count for x in b], [1, 2])
 
+    def test_speaker_name_starts_a_subtitle(self):
+        """The gap was measured as a wrapped row's (from the pool: "Turn around, now! Stranger: Ohl you on one...")."""
+        b = O.split_into_blocks([row_("Turn around! Turn around, now!", 0.800),
+                             row_("Stranger: You on one fo' real, huh?", 0.845),
+                             row_("Locals: Oh, shit, shit, bro!", 0.889),
+                             row_("In Spanish: Tell me!", 0.933)], 0.049)
+        self.assertEqual([x.txt for x in b], ["Turn around! Turn around, now!", "Stranger: You on one fo' real, huh?",
+                                                "Locals: Oh, shit, shit, bro!", "In Spanish: Tell me!"])
+
+    def test_wrapped_row_with_colon_stays(self):
+        b = O.split_into_blocks([row_("I'll tell you what we need, and it's simple:", 0.841),
+                             row_("here's the thing: money, cars and 10:30 sharp.", 0.885)], 0.049)
+        self.assertEqual(len(b), 1)
+
     def test_no_split_without_threshold(self):
         self.assertEqual(len(O.split_into_blocks([row_("A.", 0.78), row_("B.", 0.833)], 0.0)), 1)
 
