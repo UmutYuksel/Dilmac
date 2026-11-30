@@ -161,6 +161,18 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .tv .name { font-weight: 600; }
 .tv .sub { color: var(--dim); font-size: 13px; }
 
+/* game picker: one card per known game, its packs underneath */
+.game-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.game { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; background: var(--panel2); border: 2px solid transparent; border-radius: 14px; cursor: pointer; }
+.game:hover { border-color: var(--panel3); }
+.game.on { border-color: var(--accent); }
+.game .name { font-weight: 600; }
+.game .facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.game .fact { font-size: 12px; padding: 3px 8px; border-radius: 7px; background: var(--panel3); color: var(--dim); }
+.game .fact.pack { background: var(--accent-soft); color: var(--accent-text); }
+.game .sub { color: var(--dim); font-size: 13px; }
+.game input { margin-top: 2px; }
+
 .pin { display: flex; gap: 10px; }
 .pin input { width: 54px; height: 64px; text-align: center; font-size: 26px; font-weight: 700; border-radius: 12px; }
 

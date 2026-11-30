@@ -157,12 +157,12 @@ const STEPS = [
   { id: 'pc', title: 'Bilgisayar' },
   { id: 'ps5', title: 'PS5' },
   { id: 'tv', title: 'TV' },
-  { id: 'area', title: 'Oyun ve altyazı alanı' },
+  { id: 'game', title: 'Oyun' },
   { id: 'try', title: 'Deneme' },
 ];
 let stepIndex = 0;
 const W = { tvs: null, scanning: false, selected: null, check: null, checking: false, installLog: [], installing: false,
-  login: false, region: null, tried: null, pairing: false, signingIn: false };
+  login: false, game: null, tried: null, pairing: false, signingIn: false };
 
 function openSetup(stepId) {
   stepIndex = Math.max(0, STEPS.findIndex((s) => s.id === stepId));
@@ -421,20 +421,16 @@ const STEP_UI = {
     ready: () => !!(W.check && W.check.status.level === 'ok') || (ST.tv && ST.tv.level === 'ok' && S.cfg.tv_ip),
   },
 
-  area: {
+  game: {
     render(p) {
       p.innerHTML = `
-        <h1>Oyun ve altyazı alanı</h1>
-        <p class="lead">Oyunu seç: sözlüğü ve hazır çevirileri olan oyunlarda adlar korunur, çeviri daha hızlı olur. Sonra altyazının ekranda nerede çıktığını fareyle çiz (GTA VI için hazır alan yeterli).</p>
-        <div class="field"><span>Oyun</span><input type="text" id="game" list="games" placeholder="ör. GTA VI"></div>
-        <datalist id="games">${(S.games || []).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
-        <div id="area-editor" class="mt"></div>`;
-      $('#game', p).value = S.cfg.game || '';
-      W.region = regionEditor($('#area-editor', p), S.cfg.region || S.default_region, { save: false });
+        <h1>Hangi oyunu oynayacaksın?</h1>
+        <p class="lead">Türkçe altyazısı olmayan her oyunda çalışır. Paketi olan oyunlarda daha önce görülmüş satırlar hazır, özenli çeviriyle anında gelir. Altyazının ekrandaki yerini uygulama oynarken kendisi bulur.</p>
+        <div id="game-picker"></div>`;
+      W.game = gamePicker($('#game-picker', p), S.cfg.game || '');
     },
     async leave() {
-      await save({ game: $('#game').value.trim() }, false);
-      await api.save_region(W.region.get());
+      await save({ game: W.game.get() }, false);
       await refreshState();
     },
   },
@@ -470,6 +466,46 @@ const STEP_UI = {
     },
   },
 };
+
+// ------------------------------------------------------------ game picker
+
+const gameKey = (s) => String(s || '').toLocaleLowerCase('en').replace(/[^\p{L}\p{N}]+/gu, '');
+const isGame = (g, name) => !!gameKey(name) && (g.names || [g.title]).some((n) => gameKey(n) === gameKey(name));
+
+function gameFacts(g) {
+  const f = [];
+  f.push(g.lines ? ['pack', `Çeviri paketi · ${g.lines.toLocaleString('tr-TR')} satır`] : ['', 'Paket henüz yok']);
+  if (g.voices) f.push(['', `${g.voices} karakter sesinden tanınır`]);
+  if (g.glossary) f.push(['', 'Adlar ve terimler korunur']);
+  return f;
+}
+
+// Cards of the known games with what is ready for each; "Listede yok mu?" takes any other name.
+function gamePicker(root, current) {
+  const games = S.games || [];
+  let chosen = current || '';
+  const draw = () => {
+    const known = games.some((g) => isGame(g, chosen));
+    root.innerHTML = `<div class="game-list">${games.map((g, i) => {
+      const f = gameFacts(g);
+      return `<div class="game ${isGame(g, chosen) ? 'on' : ''}" data-i="${i}"><div class="name">${esc(g.title)}</div>
+        ${f.length ? `<div class="facts">${f.map(([c, t]) => `<span class="fact ${c}">${esc(t)}</span>`).join('')}</div>`
+          : '<div class="sub">Henüz paket yok; oynadıkça oluşur.</div>'}</div>`;
+    }).join('')}
+      <div class="game other ${chosen && !known ? 'on' : ''}"><div class="name">Listede yok mu?</div>
+        <input type="text" class="other-name" placeholder="Oyunun adı" value="${known ? '' : esc(chosen)}">
+        <div class="sub">Her oyunda çalışır. Paketi yoksa canlı çevrilir; oynadıkça paketi oluşur.</div></div></div>`;
+    for (const el of $$('.game[data-i]', root)) el.onclick = () => { chosen = games[Number(el.dataset.i)].title; draw(); };
+    const other = $('.other-name', root);
+    other.oninput = () => {
+      chosen = other.value;
+      for (const el of $$('.game', root)) el.classList.toggle('on', el.classList.contains('other') ? !!other.value.trim() : false);
+    };
+    $('.game.other', root).onclick = () => other.focus();
+  };
+  draw();
+  return { get: () => chosen.trim() };
+}
 
 function showHelp(p) {
   const kind = S.cfg.tv_type || 'android';
@@ -685,8 +721,11 @@ function regionEditor(root, initial, { save: withSave = true, onSaved = null } =
 
 function openRegion() {
   const card = $('#region-card');
-  card.innerHTML = '<div class="row"><h3 class="grow" style="margin:0">Altyazı alanı</h3><button class="small" id="region-close">Kapat</button></div><p class="dim">Altyazının çıktığı yeri fareyle çiz. Alan, iki satırlık altyazıyı rahatça kapsamalı.</p><div id="region-editor"></div>';
-  regionEditor($('#region-editor', card), S.cfg.region || S.default_region, { onSaved: () => $('#region-overlay').classList.add('hidden') });
+  card.innerHTML = '<div class="row"><h3 class="grow" style="margin:0">Altyazı alanı</h3><button class="small" id="region-close">Kapat</button></div><p class="dim">Otomatik alan işini görmüyorsa altyazının çıktığı yeri fareyle çiz. Alan, en uzun (üç satırlık) altyazıyı rahatça kapsamalı. Kaydedince alan "Elle" olur; Ayarlar → Altyazılar\'dan "Otomatik"e dönebilirsin.</p><div id="region-editor"></div>';
+  regionEditor($('#region-editor', card), S.cfg.region || S.default_region, { onSaved: () => {
+    $('#region-overlay').classList.add('hidden');
+    for (const b of $$('#s-region_mode button')) b.classList.toggle('on', b.dataset.v === 'manual');
+  } });
   $('#region-close', card).onclick = () => $('#region-overlay').classList.add('hidden');
   $('#region-overlay').classList.remove('hidden');
 }
@@ -745,7 +784,11 @@ function renderCards() {
   const eng = ST.engine || {};
   const names = { opus: 'Bilgisayarda', local: 'Yapay zekâ (Ollama)', gemini: 'Gemini', google: 'Google Çeviri' };
   card('engine', eng.level, 'Çeviri · ' + (names[engineOf(cfg)] || ''), eng.txt || 'Denetleniyor…');
-  card('game', cfg.game ? 'ok' : 'warn', cfg.game || 'Oyun seçilmedi', 'Altyazı alanını düzenlemek için tıkla');
+  const g = (S.games || []).find((x) => isGame(x, cfg.game));
+  const facts = [g && g.lines ? `Paket: ${g.lines.toLocaleString('tr-TR')} satır` : 'Paket yok, canlı çeviri',
+    cfg.region_mode === 'manual' ? 'alan elle çizildi' : 'alan otomatik'];
+  card('game', cfg.game ? 'ok' : 'warn', cfg.game ? (g ? g.title : cfg.game) : 'Oyun seçilmedi',
+    cfg.game ? facts.join(' · ') : 'Oyunu seçmek için tıkla');
   renderProblems();
 }
 
@@ -879,9 +922,10 @@ function renderSettings() {
   const eng = engineOf(c);
   $('#settings-note').textContent = '';
   $('#settings-body').innerHTML = `
-    <div class="card" data-tab="translate"><h3>Oyun ve çeviri</h3>
-      <label class="field"><span>Oyun</span><input type="text" id="s-game" list="s-games"></label>
-      <datalist id="s-games">${(S.games || []).map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
+    <div class="card" data-tab="translate"><h3>Oyun</h3>
+      <div id="s-game-picker"></div>
+    </div>
+    <div class="card" data-tab="translate"><h3>Çeviri</h3>
       <div class="field"><span>Çeviri motoru</span><div class="seg" id="s-engine"><button data-v="opus">Bilgisayarda</button><button data-v="local">Ollama</button><button data-v="gemini">Gemini</button><button data-v="google">Google</button></div></div>
       <label class="field" data-engine="local"><span>Ollama modeli</span><input type="text" id="s-local_model"></label>
       <label class="field" data-engine="gemini"><span>Gemini anahtarı</span><div class="row"><input type="password" id="s-gemini_api_key" class="grow"><button class="small" id="s-show-key">Göster</button></div></label>
@@ -893,30 +937,32 @@ function renderSettings() {
       <div class="field"><span>Yazı boyutu</span><div class="row"><input type="range" id="s-font_px" min="16" max="80" step="2"><b id="s-font_px-v"></b><button class="small" id="s-try">TV'de dene</button></div></div>
       <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">${S.base_font_px} = oyunun altyazısı kadar</span></div>
       <div class="field"><span>Kutu opaklığı</span><div class="row"><input type="range" id="s-box_opacity" min="50" max="100"><b id="s-box_opacity-v"></b></div></div>
+    </div>
+    <div class="card" data-tab="subs"><h3>Altyazılar</h3>
+      <div class="field"><span>Altyazı alanı</span><div class="row"><div class="seg" id="s-region_mode"><button data-v="auto">Otomatik</button><button data-v="manual">Elle</button></div><button class="small" id="s-region">Elle çiz</button></div></div>
+      <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">Otomatik: altyazının yerini oynarken kendisi bulur, uzun altyazıda genişler.</span></div>
+      <label class="toggle"><input type="checkbox" id="s-show_objectives"><span>Görev yazıları<small>Ekranın altındaki görev yazıları ayrı kutuda (oyunun sözlüğü biliyorsa)</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-speaker_colors"><span>Konuşan rengi<small>Ana karakterler kendi renginde, diğerleri sarı, yayalar gri</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-voice_recognition"><span>Sesten tanıma<small>Konuşanı sesinden tanır. TV'nin sesi kesilirse kapat.</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-share_lines"><span>Ortak havuza katkı<small>Paketlerde olmayan satırların İngilizce metni ve sesin geri çözülemeyen özeti gider; ses kaydı, görüntü ya da hesap bilgisi gitmez.${S.pack_server ? '' : ' (Sunucu ayarlı değil.)'}</small></span></label>
+    </div>
+    <div class="card" data-tab="adv"><h3>Gelişmiş</h3>
+      <div class="field"><span>Görüntü kaynağı</span><div class="seg" id="s-connection"><button data-v="direct">Doğrudan PS5</button><button data-v="window">Remote Play penceresi</button></div></div>
+      <label class="field"><span>PS5 IP adresi</span><input type="text" id="s-ps5_ip" style="width:170px"></label>
       <label class="field"><span>Geçiş (ms)</span><input type="number" id="s-fade_ms" min="0" max="600" step="20" style="width:110px"></label>
       <label class="field"><span>Eski satır (sn)</span><input type="number" id="s-old_line_seconds" min="0" max="8" step="0.5" style="width:110px"></label>
       <label class="field"><span>Kalma süresi (sn)</span><input type="number" id="s-linger_seconds" min="1" max="10" step="0.5" style="width:110px"></label>
+      <label class="toggle"><input type="checkbox" id="s-split_blocks"><span>Üst üste altyazılar<small>Aynı anda çıkan birden çok altyazı ayrı kutularda</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-save_frames"><span>Kare kaydı<small>Yazı tanıma ayarı için kareleri frames klasörüne kaydeder</small></span></label>
     </div>
-    <div class="card" data-tab="subs"><h3>Altyazılar</h3>
-      <label class="toggle"><input type="checkbox" id="s-show_objectives"><span>Görev yazıları<small>"Go to the docks" gibi görevler ayrı kutuda</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-split_blocks"><span>Üst üste altyazılar<small>Üst üste binenler ayrı kutularda</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-speaker_colors"><span>Konuşan rengi<small>Lucia pembe, Jason mavi, diğerleri sarı</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-voice_recognition"><span>Sesten tanıma<small>Konuşanı sesinden tanır. TV'nin sesi kesilirse kapat.</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-share_lines"><span>Ortak havuza katkı<small>Paketlerde olmayan satırların yalnız İngilizce metni gider; ses, görüntü ya da hesap bilgisi gitmez.${S.pack_server ? '' : ' (Sunucu ayarlı değil.)'}</small></span></label>
-    </div>
-    <div class="card" data-tab="conn"><h3>Bağlantı</h3>
-      <div class="field"><span>Görüntü kaynağı</span><div class="seg" id="s-connection"><button data-v="direct">Doğrudan PS5</button><button data-v="window">Remote Play penceresi</button></div></div>
-      <label class="field"><span>PS5 IP adresi</span><input type="text" id="s-ps5_ip" style="width:170px"></label>
-      <label class="toggle"><input type="checkbox" id="s-save_frames"><span>Kare kaydı<small>Yazı tanıma ayarı için kareleri pc\\frames'e kaydeder</small></span></label>
-      <div class="row mt"><button class="small" id="s-region">Altyazı alanını düzenle</button><button class="small" id="s-setup">Kurulumu yeniden aç</button></div>
-    </div>
-    <div class="card" data-tab="version"><h3>Sürüm</h3>
+    <div class="card" data-tab="adv"><h3>Sürüm</h3>
       <div class="field"><span>Bu sürüm</span><div class="row"><b>${esc(S.version)}</b><span class="dim" id="s-update-note">${S.update ? 'Yeni sürüm: ' + esc(S.update.version) : ''}</span><div class="grow"></div><button class="small" id="s-check-update" ${S.can_update ? '' : 'disabled'}>Güncellemeye bak</button></div></div>
       <label class="toggle"><input type="checkbox" id="s-update_check"><span>Güncellemeleri denetle<small>Yeni sürüm çıkınca haber verir; kurmak senin onayınla.${S.can_update ? '' : ' (Kaynak koddan çalışırken git ile.)'}</small></span></label>
     </div>`;
   renderTabs();
   const val = (id, v) => { const el = $('#s-' + id); if (el) el.value = v ?? ''; };
-  val('game', c.game); val('local_model', c.local_model); val('gemini_api_key', c.gemini_api_key); val('gemini_model', c.gemini_model);
+  W.settingsGame = gamePicker($('#s-game-picker'), c.game || '');
+  val('local_model', c.local_model); val('gemini_api_key', c.gemini_api_key); val('gemini_model', c.gemini_model);
   val('tv_hdmi', String(c.tv_hdmi || 0)); val('font_px', S.font_px); val('box_opacity', Math.round((c.box_opacity ?? 0.97) * 100));
   val('fade_ms', c.fade_ms ?? 180); val('old_line_seconds', c.old_line_seconds ?? 3); val('linger_seconds', c.linger_seconds ?? 2.5); val('ps5_ip', c.ps5_ip);
   for (const k of ['show_objectives', 'split_blocks', 'speaker_colors', 'voice_recognition', 'share_lines', 'update_check']) $('#s-' + k).checked = c[k] !== false;
@@ -927,13 +973,13 @@ function renderSettings() {
   for (const b of $$('#s-engine button')) b.addEventListener('click', engineRows);
   engineRows();
   seg('connection', c.connection || 'window');
+  seg('region_mode', c.region_mode || 'auto');
   const live = (id, fmt) => { const el = $('#s-' + id); const out = () => { $(`#s-${id}-v`).textContent = fmt(el.value); }; el.oninput = out; out(); };
   live('font_px', (v) => v);
   live('box_opacity', (v) => '%' + v);
   $('#s-show-key').onclick = () => { const k = $('#s-gemini_api_key'); k.type = k.type === 'password' ? 'text' : 'password'; };
   $('#s-change-tv').onclick = () => openSetup('tv');
   $('#s-region').onclick = openRegion;
-  $('#s-setup').onclick = () => openSetup('welcome');
   $('#s-check-update').onclick = async () => {
     $('#s-update-note').textContent = 'Bakılıyor…';
     const r = await api.check_update();
@@ -943,13 +989,13 @@ function renderSettings() {
   };
   $('#s-try').onclick = async () => {
     const px = Number($('#s-font_px').value);
-    const r = await api.test_tv(`Bu ${px} punto. Lu, yavaşla biraz, polisler peşimizde!`, { font_px: px, box_opacity: Number($('#s-box_opacity').value) / 100, fade_ms: Number($('#s-fade_ms').value) });
+    const r = await api.test_tv(`Bu ${px} punto. Yavaşla biraz, polisler peşimizde!`, { font_px: px, box_opacity: Number($('#s-box_opacity').value) / 100, fade_ms: Number($('#s-fade_ms').value) });
     toast(r.ok ? `${px} punto örnek yazı TV'ye gönderildi` : 'Gönderilemedi; TV bağlı değil');
   };
 }
 
 // One section at a time; the log has its own tab (no Save there).
-const TABS = [['translate', 'Çeviri'], ['tv', 'TV'], ['subs', 'Altyazılar'], ['conn', 'Bağlantı'], ['version', 'Sürüm'], ['log', 'Günlük']];
+const TABS = [['translate', 'Oyun ve çeviri'], ['tv', 'TV'], ['subs', 'Altyazılar'], ['adv', 'Gelişmiş'], ['log', 'Günlük']];
 let settingsTab = 'translate';
 
 function renderTabs() {
@@ -965,7 +1011,7 @@ async function saveSettings() {
   const segVal = (id) => { const on = $(`#s-${id} button.on`); return on ? on.dataset.v : undefined; };
   const num = (id) => Number($('#s-' + id).value);
   const values = {
-    game: $('#s-game').value.trim(), engine: segVal('engine'), local_model: $('#s-local_model').value.trim(),
+    game: W.settingsGame.get(), region_mode: segVal('region_mode'), engine: segVal('engine'), local_model: $('#s-local_model').value.trim(),
     gemini_api_key: $('#s-gemini_api_key').value.trim(), gemini_model: $('#s-gemini_model').value.trim(),
     tv_hdmi: num('tv_hdmi'), font_px: num('font_px'), box_opacity: num('box_opacity') / 100, fade_ms: num('fade_ms'),
     old_line_seconds: num('old_line_seconds'), linger_seconds: num('linger_seconds'), connection: segVal('connection'),
@@ -995,7 +1041,7 @@ async function boot() {
   $('#card-ps5').onclick = () => openSetup('ps5');
   $('#card-tv').onclick = () => openSetup('tv');
   $('#card-engine').onclick = () => show('settings');
-  $('#card-game').onclick = openRegion;
+  $('#card-game').onclick = () => { settingsTab = 'translate'; show('settings'); };
   $('#open-log').onclick = () => api.fix('open_log');
   $('#clear-log').onclick = () => { $('#log').innerHTML = ''; };
   if (S.setup_done) show('main'); else openSetup('welcome');
@@ -1018,9 +1064,12 @@ function mockApi() {
     box_opacity: 0.97, fade_ms: 180, old_line_seconds: 3, linger_seconds: 2.5, show_objectives: true, split_blocks: false,
     speaker_colors: true, voice_recognition: true, save_frames: false, region: { left: 0.08, top: 0.7, width: 0.84, height: 0.27 } };
   const wait = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
-  const upd = /update/.test(location.search) ? { version: '2026.11.30.14', notes: '- PSN girişi uygulamanın kendi penceresinde\n- Ses profilleri Legion\'da', size_mb: 166.2 } : null;
+  const upd = /update/.test(location.search) ? { version: '2026.11.30.14', notes: '- PSN girişi uygulamanın kendi penceresinde\n- Ses profilleri sunucudan', size_mb: 166.2 } : null;
   const state = () => ({ version: '2026.11.29.12', update: upd, can_update: true, cfg, font_px: 32, setup_done: !/fresh/.test(location.search), running: false, statuses: {},
-    paired: 'PS5-002 (ikinci hesap)', accounts: ['ikinci hesap'], games: ['GTA VI'], default_region: { left: 0.08, top: 0.7, width: 0.84, height: 0.27 },
+    paired: 'PS5-002 (ikinci hesap)', accounts: ['ikinci hesap'], games: [
+      { title: 'Grand Theft Auto VI', names: ['Grand Theft Auto VI', 'GTA VI', 'GTA 6'], lines: 8272, voices: 6, glossary: true },
+      { title: 'Hogwarts Legacy', names: ['Hogwarts Legacy'], lines: 0, voices: 0, glossary: true },
+      { title: "Assassin's Creed Shadows", names: ["Assassin's Creed Shadows"], lines: 0, voices: 0, glossary: true }], default_region: { left: 0.08, top: 0.7, width: 0.84, height: 0.27 },
     pc_ip: '192.168.1.55', tv_labels: { android: 'Android TV', lg: 'LG', samsung: 'Samsung' }, base_font_px: 32 });
   setTimeout(() => window.py.events([
     /noocr/.test(location.search)
@@ -1075,7 +1124,7 @@ function mockApi() {
     grab_frame: async () => ({ ok: false, error: 'Remote Play penceresi bulunamadı.' }),
     open_image: async () => ({ ok: false }),
     read_region: async () => wait(400, { ok: true, txt: 'Okunan: Don\'t move! Don\'t fucking move!' }),
-    save_region: async (r) => { cfg.region = r; return { ok: true }; },
+    save_region: async (r) => { cfg.region = r; cfg.region_mode = 'manual'; return { ok: true }; },
     check_update: async () => wait(600, { ok: true, update: upd }),
     install_update: async () => { for (let p = 0; p <= 100; p += 20) { await wait(300); window.py.events([{ event: 'update_progress', pct: p }]); } return { ok: true }; },
   };

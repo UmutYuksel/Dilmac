@@ -52,6 +52,10 @@ class Layout:
     def from_region(cls, region: dict, center_tol: float = 0.0, objective_y: float = 0.0, block_step: float = 0.0) -> "Layout":
         return cls(region["left"], region["top"], region["width"], region["height"], center_tol, objective_y, block_step)
 
+    def set_region(self, region: dict) -> None:
+        """Moves the region (auto mode); the line sorting thresholds stay."""
+        self.left, self.top, self.gen, self.height = region["left"], region["top"], region["width"], region["height"]
+
     def to_frame(self, s: OcrLine) -> OcrLine:
         """Line box relative to the region -> relative to the picture."""
         return OcrLine(s.txt, self.left + s.x * self.gen, self.top + s.y * self.height, s.w * self.gen, s.h * self.height)

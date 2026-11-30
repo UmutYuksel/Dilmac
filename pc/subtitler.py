@@ -64,7 +64,9 @@ DEFAULTS = {
     "gemini_model": "gemini-3.5-flash-lite",
     # The first matching title is used (case insensitive, "contains" search).
     "window_titles": ["PS Remote Play", "chiaki"],
-    # Subtitle region inside the game picture, as 0-1 ratios.
+    # "auto": the subtitle area is found while playing (autoregion.py); "manual": "region" below, drawn in the GUI.
+    "region_mode": "auto",
+    # Subtitle region inside the game picture, as 0-1 ratios (manual mode).
     "region": {"left": 0.08, "top": 0.70, "width": 0.84, "height": 0.27},
     # From the start of one read to the start of the next (ms). Capture + OCR takes ~60 ms.
     "interval_ms": 100,
@@ -127,7 +129,7 @@ DEFAULTS = {
     # Pack server (pack_server.py, server/): new packs come down; lines no pack had go to the shared pool when
     # share_lines is on; with share_voices also the voice vectors (192 numbers, not audio) of lines whose speaker the
     # pack knew, for the shared voice profiles. pool_admin_token: only on our own PCs (nightly.py, pack_tool); with it
-    # and upload_clips every saved clip's voice vectors (not the audio) go up for the Legion's voice profiles.
+    # and upload_clips every saved clip's voice vectors (not the audio) go up for the pool PC's voice profiles.
     "pack_server": "",
     "pack_secret": "",
     "share_lines": True,
@@ -545,6 +547,29 @@ async def run(cfg: dict, notify=None) -> None:
     block_mode = layout.block_step > 0
     if block_mode:
         log("Üst üste binen altyazılar (NPC sözleri, sıradaki replik) ayrı çevrilir, her biri kendi kutusunda.")
+    import autoregion
+
+    regions_file = paths.DATA / "regions.json"
+    auto_region = None
+    if cfg.get("region_mode", "auto") != "manual":
+        auto_region = autoregion.AutoRegion(autoregion.load(regions_file, M.text_key(game_name)))
+        layout.set_region(auto_region.region)
+        log("Altyazı alanı kendiliğinden bulunur" + (f" (geçen seferki: üstten %{round(auto_region.region['top'] * 100)})"
+                                                    if not auto_region.wide else "") + ".")
+    region = auto_region.region if auto_region else cfg["region"]
+
+    def follow_region(reading) -> None:
+        """Auto mode: the subtitles read in this frame move the area (it is used from the next frame on)."""
+        nonlocal region
+        read = [(t, b, h) for t, b, h in ((reading.txt, reading.bbox, reading.line_h),
+                                          (reading.objective, reading.objective_box, reading.objective_line_h)) if t and b]
+        new = auto_region.observe([(b, h) for t, b, h in read if lexicon.is_clean(t)], [(b, h) for _, b, h in read])
+        if new is not None:
+            region = new
+            layout.set_region(new)
+            log(f"Altyazı alanı: üstten %{round(new['top'] * 100)}" + (" (geniş arama)" if auto_region.wide else ""))
+            if not auto_region.wide:
+                autoregion.save(regions_file, M.text_key(game_name), new)
     await asyncio.to_thread(translator.warmup)
     tv = make_tv_link(cfg, notify)
     notify("ready")
@@ -930,7 +955,7 @@ async def run(cfg: dict, notify=None) -> None:
                 record.update(voice_speaker=voice_speaker, similarity=round(similarity, 3))
             append_record(paths.CLIP_LIST, record, paths.VOICES)
             if recognizer is not None and clip_uploader.on:
-                # Vectors only, no audio: the Legion builds the profiles from them (it cannot run the voice model).
+                # Vectors only, no audio: the pool PC builds the profiles from them (it cannot run the voice model).
                 try:
                     clip = await asyncio.to_thread(S.clip_vectors, recognizer, mono, record)
                 except Exception as e:
@@ -986,7 +1011,7 @@ async def run(cfg: dict, notify=None) -> None:
                     await asyncio.sleep(0.3)
                     continue
                 vr = fit_16_9(*full_.size)
-                bbox = subtitle_box(vr, cfg["region"])
+                bbox = subtitle_box(vr, region)
                 img = full_.crop((bbox["left"], bbox["top"], bbox["left"] + bbox["width"], bbox["top"] + bbox["height"]))
             else:
                 if hwnd is None or not user32.IsWindow(hwnd):
@@ -1007,7 +1032,7 @@ async def run(cfg: dict, notify=None) -> None:
                     await asyncio.sleep(0.5)
                     continue  # minimized
                 try:
-                    img = grab(hwnd, subtitle_box(vr, cfg["region"]))
+                    img = grab(hwnd, subtitle_box(vr, region))
                 except Exception as e:
                     log(f"Okuma hatası: {e}")
                     await asyncio.sleep(1)
@@ -1037,6 +1062,8 @@ async def run(cfg: dict, notify=None) -> None:
                     unchanged = track.bbox is not None and O.text_in_place(O.box_signature(img, track.bbox, layout),
                                                                          track.signature)
                 process(track, track.stabilizer.feed(txt, unchanged), reading, img)
+            if auto_region is not None and not reading.turkish:
+                follow_region(reading)
 
             await asyncio.sleep(max(0.01, interval - (time.perf_counter() - started)))
     finally:

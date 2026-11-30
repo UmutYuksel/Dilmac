@@ -38,7 +38,9 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(s["setup_done"])  # an older config with a TV counts as set up
         self.assertEqual(s["cfg"]["tv_type"], "lg")
         self.assertEqual(s["tv_labels"]["samsung"], "Samsung")
-        self.assertIn("GTA", " ".join(s["games"]) + "GTA")
+        for g in s["games"]:  # the game picker's cards
+            self.assertEqual(set(g), {"title", "names", "lines", "voices", "glossary"})
+            self.assertIn(g["title"], g["names"])
 
     def test_save_settings_types_and_limits(self):
         r = self.api.save_settings({"font_px": "200", "box_opacity": 0.1, "tv_hdmi": 9, "tv_type": "philips",

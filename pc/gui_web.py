@@ -43,8 +43,67 @@ SETTING_KEYS = {
     "tv_ip": str, "tv_type": str, "tv_hdmi": int, "ps5_ip": str, "connection": str,
     "font_px": int, "box_opacity": float, "fade_ms": int, "old_line_seconds": float, "linger_seconds": float,
     "show_objectives": bool, "split_blocks": bool, "speaker_colors": bool, "voice_recognition": bool,
-    "save_frames": bool, "tv_name": str, "share_lines": bool, "update_check": bool,
+    "save_frames": bool, "tv_name": str, "share_lines": bool, "update_check": bool, "region_mode": str,
 }
+
+_pack_info_cache = {}  # path -> (modification time, (game, lines, voice profiles))
+
+
+def _pack_info(f: Path) -> tuple[str, int, int] | None:
+    """(game, lines, voice profiles) of a pack file; cached by modification time (the GUI asks often)."""
+    import pack_server
+    from audio import MIN_PROFILE_SAMPLES
+
+    try:
+        mtime = f.stat().st_mtime
+    except OSError:
+        return None
+    hit = _pack_info_cache.get(str(f))
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("game"):
+        return None
+    voices = sum(1 for p in (data.get("voices") or {}).values()
+                 if isinstance(p, dict) and int(p.get("n") or 0) >= MIN_PROFILE_SAMPLES)
+    info = (str(data["game"]), pack_server.pack_size(data), voices)
+    _pack_info_cache[str(f)] = (mtime, info)
+    return info
+
+
+def game_catalog() -> list[dict]:
+    """The games the app knows: those with a glossary and those with a pack (downloaded, the user's own or shipped).
+    [{"title", "names", "lines", "voices", "glossary"}], games with the most translated lines first. names: the title
+    and its aliases ("GTA VI"), so the page knows a game typed by its short name."""
+    import textutil as M
+    from pack import Pack
+
+    games: dict[str, dict] = {}
+    alias: dict[str, str] = {}
+    for g in Glossary.all_glossaries():
+        k = M.text_key(g.game_title)
+        games[k] = {"title": g.game_title, "names": [a for a in dict.fromkeys(g.names) if a], "lines": 0, "voices": 0,
+                    "glossary": True}
+        for a in g.names:
+            alias.setdefault(M.text_key(a), k)
+    per_file: dict[tuple[str, str], int] = {}  # (game, pack id) -> lines: a pack in two folders counts once
+    for f in Pack.files():
+        info = _pack_info(f)
+        if info is None:
+            continue
+        title, lines_, voices = info
+        k = alias.get(M.text_key(title), M.text_key(title))
+        if not k:
+            continue
+        g = games.setdefault(k, {"title": title, "names": [title], "lines": 0, "voices": 0, "glossary": False})
+        per_file[(k, f.stem)] = max(per_file.get((k, f.stem), 0), lines_)
+        g["voices"] = max(g["voices"], voices)
+    for (k, _), n in per_file.items():
+        games[k]["lines"] += n
+    return sorted(games.values(), key=lambda g: (-g["lines"], -g["voices"], g["title"].casefold()))
 
 
 def webview2_installed() -> bool:
@@ -191,7 +250,7 @@ class Api:
             "statuses": self._statuses,
             "paired": self._paired(),
             "accounts": self._accounts(),
-            "games": [g.game_title for g in Glossary.all_glossaries()],
+            "games": game_catalog(),
             "default_region": DEFAULT_REGION,
             "pc_ip": self._pc_ip(cfg.get("tv_ip", "")),
             "tv_labels": TV_LABELS,
@@ -221,6 +280,8 @@ class Api:
                 return {"ok": False, "error": f"Geçersiz değer: {key}"}
         if user.get("tv_type") not in TV_KINDS:
             user["tv_type"] = "android"
+        if user.get("region_mode", "auto") not in ("auto", "manual"):
+            user["region_mode"] = "auto"
         if "engine" in (new or {}):
             if new["engine"] not in ("opus", "local", "gemini", "google"):
                 return {"ok": False, "error": f"Bilinmeyen çeviri motoru: {new['engine']}"}
@@ -823,6 +884,7 @@ class Api:
     def save_region(self, region: dict) -> dict:
         user = A.user_config()
         user["region"] = {k: round(float(region[k]), 3) for k in ("left", "top", "width", "height")}
+        user["region_mode"] = "manual"  # a drawn area is used as it is
         A.save_config(user)
         restarted = False
         if self._runner.running:
