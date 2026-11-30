@@ -7,7 +7,7 @@
 //   POST /v1/lines            {"install","game","lines":[{"key","en","track"}]}: lines no pack had (the pool)
 //   POST /v1/voices           {"game","voices":[{"speaker","v":[...]}]}: voice vectors of known speakers
 // Nightly job and pack_tool (Authorization: Bearer <admin token>). Each of our PCs has its own token, a secret
-// named ADMIN_TOKEN or ADMIN_TOKEN_<PC> (e.g. ADMIN_TOKEN_LEGION); deleting one secret shuts that PC out.
+// named ADMIN_TOKEN or ADMIN_TOKEN_<PC> (e.g. ADMIN_TOKEN_POOL); deleting one secret shuts that PC out.
 //   GET  /v1/admin/lines?game=&after=&limit=&state=   waiting lines (state 0), oldest first
 //   GET  /v1/admin/voices?game=                        voice rows: {speaker, source, n, sum}
 //   POST /v1/admin/lines/state                         {"ids":[...],"state":1|2}  in a pack / junk

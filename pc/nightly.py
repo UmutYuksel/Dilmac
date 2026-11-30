@@ -1,4 +1,4 @@
-"""Nightly pool pack, run on our own PC with a GPU (the Legion): `Dilmac.exe --nightly` (or py pc\\nightly.py).
+"""Nightly pool pack, run on a maintainer's PC with a GPU (the pool PC): `Dilmac.exe --nightly` (or py pc\\nightly.py).
 
 1. Downloads the current packs (so lines already in a pack are known) and the pool's waiting lines (admin token).
 2. Per game: lines a pack already has are marked done; OCR garbage is dropped (too many junk words, or the model

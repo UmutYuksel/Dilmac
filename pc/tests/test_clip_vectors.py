@@ -1,4 +1,4 @@
-"""Voice profiles on the Legion: the Windows PC that plays sends each clip's voice vectors (no audio), the Legion
+"""Voice profiles on the pool PC: the Windows PC that plays sends each clip's voice vectors (no audio), the pool PC
 builds the same profiles from them without the voice model (voice_tool --server)."""
 import contextlib
 import io
@@ -109,14 +109,14 @@ class UploaderTest(unittest.TestCase):
         self.assertEqual(json.loads(self.queue.read_text()), [])
 
 
-class LegionEquivalenceTest(unittest.TestCase):
-    """The profiles and the validation from the server's vectors (the Legion, no voice model) are the ones the Windows PC
+class PoolPcEquivalenceTest(unittest.TestCase):
+    """The profiles and the validation from the server's vectors (the pool PC, no voice model) are the ones the Windows PC
     gets from its WAVs."""
 
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
         base = Path(self.d.name)
-        self.main_pc, self.legion = base / "main", base / "legion"
+        self.main_pc, self.pool_pc = base / "main", base / "pool-pc"
         clips = self.main_pc / "clips"
         clips.mkdir(parents=True)
         (self.main_pc / "model").mkdir()
@@ -146,7 +146,7 @@ class LegionEquivalenceTest(unittest.TestCase):
     def run_tool(self, root: Path, *argv: str, model: bool) -> str:
         def fake_open(root_, game):
             if not model:
-                raise AssertionError("the voice model must not be opened on the Legion")
+                raise AssertionError("the voice model must not be opened on the pool PC")
             return S.SpeakerRecognizer(root_, game, FakeExtractor())
 
         def post_clips(cfg, game, clips):
@@ -184,42 +184,42 @@ class LegionEquivalenceTest(unittest.TestCase):
         self.assertLessEqual(set(self.server[0]) - {"id", "game", "key"}, allowed)  # vectors only, no audio
         self.assertIn("0 yeni", self.run_tool(self.main_pc, "upload", model=True))  # again: nothing twice
 
-        self.run_tool(self.legion, "profile", model=False)  # no voice model on the Legion: from the server
-        self.assertTrue((self.legion / V.SERVER_CACHE).is_file())
-        mine, legion = self.profiles(self.main_pc), self.profiles(self.legion)
-        self.assertEqual(sorted(mine), sorted(legion))
-        self.assertNotIn("pedestrian", legion)
+        self.run_tool(self.pool_pc, "profile", model=False)  # no voice model on the pool PC: from the server
+        self.assertTrue((self.pool_pc / V.SERVER_CACHE).is_file())
+        mine, pool_pc = self.profiles(self.main_pc), self.profiles(self.pool_pc)
+        self.assertEqual(sorted(mine), sorted(pool_pc))
+        self.assertNotIn("pedestrian", pool_pc)
         for who in mine:
-            self.assertEqual(mine[who]["n"], legion[who]["n"])
-            for a, b in zip(mine[who]["sum"], legion[who]["sum"]):
+            self.assertEqual(mine[who]["n"], pool_pc[who]["n"])
+            for a, b in zip(mine[who]["sum"], pool_pc[who]["sum"]):
                 self.assertAlmostEqual(a, b, delta=1e-4 * mine[who]["n"])
-        legion_validation = self.run_tool(self.legion, "validate", model=False)
-        self.assertEqual(legion_validation.splitlines()[1:], main_validation.splitlines()[1:])
-        self.assertIn("Doğrulama", legion_validation)
-        self.assertIn("Yaya/polis", legion_validation)
+        pool_validation = self.run_tool(self.pool_pc, "validate", model=False)
+        self.assertEqual(pool_validation.splitlines()[1:], main_validation.splitlines()[1:])
+        self.assertIn("Doğrulama", pool_validation)
+        self.assertIn("Yaya/polis", pool_validation)
 
-        listing = self.run_tool(self.legion, "list", "2026-11-27", model=False)
+        listing = self.run_tool(self.pool_pc, "list", "2026-11-27", model=False)
         self.assertIn("Line number 1.", listing)
-        status = self.run_tool(self.legion, "status", model=False)
+        status = self.run_tool(self.pool_pc, "status", model=False)
         self.assertIn("sunucudaki ses vektörleri", status)
         self.assertIn("Lucia", status)
 
     def test_only_new_clips_are_fetched(self):
         self.run_tool(self.main_pc, "upload", model=True)
-        self.run_tool(self.legion, "status", model=False)
+        self.run_tool(self.pool_pc, "status", model=False)
         n = len(self.server)
-        cache = self.legion / V.SERVER_CACHE
+        cache = self.pool_pc / V.SERVER_CACHE
         self.assertEqual(len(cache.read_text(encoding="utf-8").splitlines()), n)
         self.server.append({**self.server[0], "id": n + 1, "file": "20261128-100000-000.wav"})  # played again
-        self.run_tool(self.legion, "status", model=False)
+        self.run_tool(self.pool_pc, "status", model=False)
         self.assertEqual(self.fetched_after, [0, n])  # only what came after the last one it has
         self.assertEqual(len(cache.read_text(encoding="utf-8").splitlines()), n + 1)
-        self.run_tool(self.legion, "status", model=False)  # nothing new: the copy is not doubled
+        self.run_tool(self.pool_pc, "status", model=False)  # nothing new: the copy is not doubled
         self.assertEqual(len(cache.read_text(encoding="utf-8").splitlines()), n + 1)
 
     def test_upload_needs_the_model(self):
         out = io.StringIO()
-        with mock.patch.object(paths, "VOICES", self.legion), \
+        with mock.patch.object(paths, "VOICES", self.pool_pc), \
                 mock.patch.object(V, "prepare", return_value=(self.cfg, GAME, FakePack(self.labels))), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(V.main(["upload", "--server"]), 1)

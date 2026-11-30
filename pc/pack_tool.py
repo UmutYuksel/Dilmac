@@ -1,10 +1,10 @@
 """Tool that grows the game pack from played sessions.
 
-Flow ("update the pack"; step by step for Claude: PACKS.md in the top folder):
+Flow ("update the pack"; the maintainers' step-by-step notes live with the private packs, in pc\\packs):
 1. py pc\\pack_tool.py pending [--pool]
    Lists, scene by scene, the lines from pc\\lines\\*.jsonl (written automatically every session) that are not in the
    hand-made pack and writes them to pc\\lines\\pending.json. --pool adds the pool's lines: the pool packs (with the
-   Legion's Gemma translation as "draft") and the lines still waiting there (needs pool_admin_token). Reads of the same line that differ by OCR errors are merged and the
+   pool job's translation as "draft") and the lines still waiting there (needs pool_admin_token). Reads of the same line that differ by OCR errors are merged and the
    cleanest one is kept. Junk reads and Turkish text are skipped. Lines are split into the same pieces as in live
    translation so the pack is always found.
 2. The pending lines are translated with the scene's context (Claude) and written to a {"English": "Türkçe"} file.
@@ -104,7 +104,7 @@ def skipped_keys(game_title: str, names: list[str] | None = None) -> set[str]:
 
 
 def from_pool(cfg: dict, game_title: str, log=print) -> list[dict]:
-    """[{en, track, draft?}] from the server: the game's pool packs (draft = the Legion's translation) and the lines
+    """[{en, track, draft?}] from the server: the game's pool packs (draft = the pool PC's translation) and the lines
     still waiting in the pool, most seen first."""
     import pack_server as S
 
@@ -121,7 +121,7 @@ def from_pool(cfg: dict, game_title: str, log=print) -> list[dict]:
         if M.text_key(data.get("game", "")) == game:
             out += [{"en": en, "track": "speech", "draft": tr} for en, tr in (data.get("lines") or {}).items()]
     try:
-        # One sender is enough here (a friend playing a game alone): every line is read in the review. The Legion's
+        # One sender is enough here (a friend playing a game alone): every line is read in the review. The pool PC's
         # automatic pool pack still needs pool_min_sources (2) networks.
         waiting = S.admin_lines(cfg, game=game, limit=20_000, min_sources=1)
     except S.ServerError as e:
@@ -265,7 +265,7 @@ def admin_token(name: str) -> None:
 
     name = name.strip().upper()
     if not re.fullmatch(r"[A-Z0-9]{1,32}", name):
-        sys.exit("Ad yalnız harf ve rakam olmalı (ör. LEGION).")
+        sys.exit("Ad yalnız harf ve rakam olmalı (ör. HAVUZ).")
     server = Path(__file__).resolve().parent.parent / "server"
     wrangler = server / "node_modules" / "wrangler" / "bin" / "wrangler.js"
     node = shutil.which("node")
@@ -297,7 +297,7 @@ def main() -> None:
     sub.add_parser("keygen", help="bu bilgisayarın paket imza anahtarını üret (yoksa) ve açık anahtarını yaz")
     at = sub.add_parser("admin-token", help="bu bilgisayara kendi yönetici anahtarını üret: sunucuya ADMIN_TOKEN_<AD> "
                                             "olarak yükler, config'e şifreli yazar (wrangler login gerekir)")
-    at.add_argument("name", help="bilgisayarın adı, ör. LEGION")
+    at.add_argument("name", help="bilgisayarın adı, ör. HAVUZ")
     args = ap.parse_args()
     if args.cmd == "admin-token":
         admin_token(args.name)

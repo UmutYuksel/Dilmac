@@ -11,7 +11,7 @@
   --root DIR                       another voices folder, e.g. the installed copy's (%LOCALAPPDATA%\\Dilmac\\voices)
 
 Where the clips come from: on a PC with the voice model (pc\\voices\\model\\) and sherpa-onnx, the WAVs in
-pc\\voices\\clips\\; on a PC without them (the Legion), or with --server, the voice vectors our PCs sent to the
+pc\\voices\\clips\\; on a PC without them (the pool PC), or with --server, the voice vectors our PCs sent to the
 pack server (kept in pc\\voices\\clip-vectors.jsonl, only new ones are fetched). sherpa-onnx is then never loaded.
 
 Speaker: if the pack knew it when the clip was saved, that; otherwise the pack's current "speakers" label (old clips
@@ -178,7 +178,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     root = Path(a.root) if a.root else paths.VOICES
     cfg, game_title, pack_ = prepare()
-    # Without the voice model the clips come from the server; sherpa-onnx is then never imported (on the Legion
+    # Without the voice model the clips come from the server; sherpa-onnx is then never imported (on the pool PC
     # Smart App Control blocks its DLL).
     from_server = a.server or (a.cmd != "upload" and not S.model_path(root).is_file())
     if a.cmd == "upload" and from_server:

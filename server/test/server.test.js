@@ -15,7 +15,7 @@ const PORT = 8799;
 const BASE = `http://127.0.0.1:${PORT}`;
 const APP_SECRET = "test-app-secret";
 const ADMIN = "test-admin-token-main-pc-0123456789";
-const ADMIN2 = "test-admin-token-legion-0123456789";
+const ADMIN2 = "test-admin-token-poolpc-0123456789";
 const persist = mkdtempSync(join(tmpdir(), "dilmac-server-"));
 const vars = join(ROOT, ".dev.vars");
 const hadVars = existsSync(vars) ? readFileSync(vars) : null;
@@ -32,7 +32,7 @@ function signed(method, path, extra = {}) {
 const admin = (extra = {}) => ({ authorization: `Bearer ${ADMIN}`, ...extra });
 
 before(async () => {
-  writeFileSync(vars, `APP_SECRET=${APP_SECRET}\nADMIN_TOKEN=${ADMIN}\nADMIN_TOKEN_LEGION=${ADMIN2}\nADMIN_TOKEN_SHORT=short\n`);
+  writeFileSync(vars, `APP_SECRET=${APP_SECRET}\nADMIN_TOKEN=${ADMIN}\nADMIN_TOKEN_POOL=${ADMIN2}\nADMIN_TOKEN_SHORT=short\n`);
   const r = wrangler(["d1", "execute", "dilmac-pool", "--local", "--persist-to", persist, "--file", "schema.sql"]);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   dev = spawn(process.execPath, [join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js"), "dev", "--local", "--port", String(PORT),

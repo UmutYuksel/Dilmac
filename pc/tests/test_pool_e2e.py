@@ -1,5 +1,5 @@
 """The whole pool chain against the real Worker (server/ in wrangler's local mode): the app queues lines, the nightly
-job translates them (OPUS-MT here, Gemma on the Legion) and publishes the pool pack, the app downloads and uses it.
+job translates them (OPUS-MT here, a local model on the pool PC) and publishes the pool pack, the app downloads and uses it.
 Skipped without Node.js + server/node_modules or without the OPUS-MT model."""
 import json
 import os

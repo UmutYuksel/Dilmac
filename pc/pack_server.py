@@ -8,7 +8,7 @@ App side (requests signed with the shared app secret, like CouchSubs):
                  5 minutes and at the end: only the English text, its normalized key, the game and a random install
                  id. Off with "share_lines": false.
   ClipUploader   only on our own PCs (admin token): the voice vectors of every saved voice clip (no audio) go to
-                 the server, so the Legion can build the voice profiles without the clips or the voice model.
+                 the server, so the pool PC can build the voice profiles without the clips or the voice model.
 Nightly job and pack_tool (admin token, only on our own PCs):
   admin_lines(), admin_set_state(), admin_clips(), publish_pack().
 
@@ -46,7 +46,7 @@ QUEUE_FILE = paths.DATA / "pool-queue.json"
 CLIP_QUEUE_FILE = paths.DATA / "clip-queue.json"
 CLIPS_PER_POST = 50   # the server's limit (MAX_CLIPS)
 CLIP_QUEUE_MAX = 3000  # a long offline stretch: the oldest are dropped (voice_tool upload sends them again from the WAVs)
-# 2026-11-27: was a day. The Legion now publishes pool packs minutes after a game is closed, so every start looks
+# 2026-11-27: was a day. The pool PC now publishes pool packs minutes after a game is closed, so every start looks
 # (the index is one small request; only changed packs are downloaded). The window only merges the GUI's check at
 # launch with the one when translation starts.
 SYNC_EVERY = 10 * 60
@@ -115,10 +115,10 @@ def pack_id_for(title: str, prefix: str = "") -> str:
 # .json.gz>". Getting the Cloudflare account or the admin token is then not enough to put text on users' TVs.
 
 # key id -> raw Ed25519 public key, base64 (`pack_tool.py keygen` prints a PC's line). The private keys never leave the
-# PC that made them (encrypted with DPAPI); the Legion gets its own key for the nightly pool packs.
+# PC that made them (encrypted with DPAPI); the pool PC gets its own key for the nightly pool packs.
 PUBLISHER_KEYS: dict[str, str] = {
     "c1a34893f549810f": "L2JqUcvY4ESVX0PvzJ9N+KuUT6TXRljdnSz/P7MVuCE=",  # Windows PC (hand-made packs), 2026-11-26
-    "ca60e4793e00f8a5": "0V8cEpAnkhrtZGDE7LHyokGKMGlzEW3yJfNVzf6H2u8=",  # Legion (nightly pool packs), 2026-11-27
+    "ca60e4793e00f8a5": "0V8cEpAnkhrtZGDE7LHyokGKMGlzEW3yJfNVzf6H2u8=",  # the pool PC (nightly pool packs), 2026-11-27
 }
 SIGNING_KEY_FILE = "pack-signing-key"
 MAX_PACK_BYTES = 20 * 1024 * 1024      # compressed

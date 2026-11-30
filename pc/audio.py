@@ -170,7 +170,7 @@ def _rounded(v) -> list[float] | None:
 def clip_vectors(recognizer: "SpeakerRecognizer", pcm16k: bytes, record: dict) -> dict | None:
     """A saved clip as the server keeps it (POST /v1/admin/clips): the record's fields plus the long and the live
     window's voice vectors and the pitch, no audio. The app (right after saving the clip) and voice_tool upload (from
-    the WAV) both go through here, so the Legion gets the same vectors either way. None if neither window is usable."""
+    the WAV) both go through here, so the pool PC gets the same vectors either way. None if neither window is usable."""
     lead, end = float(record.get("lead", 0.5)), record.get("end")
     long_pcm = window(pcm16k, lead, end, LONG_WINDOW)
     vec_long = recognizer.vector(long_pcm)
@@ -227,7 +227,7 @@ class SpeakerRecognizer:
     @classmethod
     def offline(cls, root: Path, game_title: str) -> "SpeakerRecognizer":
         """Without the voice model: builds, checks and saves profiles from vectors computed elsewhere (the clips the
-        Windows PC sent to the server). Never imports sherpa-onnx (the Legion's Smart App Control blocks its DLL);
+        Windows PC sent to the server). Never imports sherpa-onnx (Smart App Control may block its DLL);
         vector() is not available."""
         return cls(root, game_title, None)
 

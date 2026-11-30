@@ -2,9 +2,9 @@
 
 **English** · [Türkçe](README.tr.md)
 
-Live Turkish subtitles for PS5 games. While you play, a Windows PC reads the game's English subtitles, translates
-them into Turkish and shows them on the TV, on top of the game, right where the English line is. *Dilmaç* is an old
-Turkish word for "interpreter".
+Live Turkish subtitles for PS5 games that have none. While you play, a Windows PC reads the game's English subtitles,
+translates them into Turkish and shows them on the TV, on top of the game, right where the English line is. *Dilmaç* is
+an old Turkish word for "interpreter".
 
 ![Dilmaç running: the latest translated subtitles](docs/images/main.png)
 
@@ -24,7 +24,8 @@ PS5 ──HDMI──> TV  (you play here; the Turkish subtitle appears over the 
   - LG (webOS, 2018 and later) or Samsung (Tizen, 2017 and later): supported, not yet tested on a real TV.
 - A **PSN account**. A second, free account is recommended, so you keep playing on your own.
 
-It works best with **Grand Theft Auto VI** for now. Other games work too; you pick their subtitle area yourself.
+It works with any game that has English subtitles. The more a game is played, the better its translation gets: lines
+seen before go into the game's **pack** and come back next time with a ready, careful translation.
 
 ## Setup
 
@@ -78,9 +79,16 @@ TV:
 
 LG and Samsung have different steps; the app shows them in the same place, with live ✓ marks.
 
-### 5. Game and subtitle area
+### 5. Game
 
-Pick the game. The subtitle area for GTA VI is ready; for another game, draw where its subtitles appear.
+![The game step](docs/images/setup-game.png)
+
+Pick the game you will play. Each card shows what is ready for it: how many lines its translation pack has, how many
+characters are recognized by voice. If the game is not listed, type its name under **Listede yok mu?**; its pack grows
+as you play.
+
+You don't pick where the subtitles are: the app finds them while you play and widens the area when a long subtitle
+shows up.
 
 ### 6. Test
 
@@ -100,11 +108,11 @@ right are the PS5, the TV, the network and the translation engine.
 
 - **Updates come by themselves.** When a new version is out, an **Update** button appears at the top. One click
   installs it; your settings stay.
-- **Speaker colors:** Lucia pink, Jason blue, other characters yellow, pedestrians and police gray. Lines with an
-  unknown speaker stay white. If the game shows speaker names, the name also appears at the start of the Turkish
-  line.
-- **Game packs:** lines seen before are translated once, carefully, into a pack and come back instantly, with a
-  better translation, next time. The pack grows with the lines everyone sees while playing.
+- **Speaker colors:** in games with a pack, main characters have their own color, other characters are yellow,
+  pedestrians and police gray. Lines with an unknown speaker stay white. If the game shows speaker names, the name
+  also appears at the start of the Turkish line.
+- **Game packs:** new lines everyone sees while playing go to a shared pool, get translated and join the game's pack.
+  The more people play a game, the faster and better its translation gets.
 - **Mac and iPhone:** the same subtitles without a PC: [ios/README.md](ios/README.md).
 
 ## Trouble?
@@ -113,7 +121,7 @@ right are the PS5, the TV, the network and the translation engine.
 |---|---|
 | No text on the TV | Settings → TV → **TV'yi değiştir**, then press **Uygulamayı kur** again. |
 | The PS5 is not found | Is it on and on the same network? Allow Dilmaç on **Private networks** in Windows Firewall. |
-| Subtitles are misread | Settings → Bağlantı → **Altyazı alanını düzenle**, redraw the area around the subtitles. |
+| Subtitles are cut or misread | Play a little, the area adjusts itself. If not: Settings → Altyazılar → **Elle çiz** (draw it). |
 | Text too big / small | Settings → TV → **Yazı boyutu**; the button next to it tries it on the TV right away. |
 | The English shows through the box | Settings → TV → raise **Kutu opaklığı** (box opacity). |
 | LG / Samsung TV leaves the app | Turn off SIMPLINK (LG) or Anynet+ (Samsung) in the TV's settings. |
@@ -131,8 +139,8 @@ The log is in the **Günlük** tab of the settings.
 
 ## More
 
-- How it works, manual setup, development: [docs/technical.md](docs/technical.md)
-- How the game packs are updated: [PACKS.md](PACKS.md)
+- How it works, running from source, development: [docs/technical.md](docs/technical.md)
+- The pack server, privacy and security in detail: [server/README.md](server/README.md)
 
 ## License
 

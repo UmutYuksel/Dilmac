@@ -37,7 +37,7 @@ class SignTest(unittest.TestCase):
         self.assertIsNone(S.settings({}))
         self.assertIsNone(S.settings({"pack_server": "https://x"}))
         self.assertEqual(S.settings({"pack_server": "https://x/", "pack_secret": "k"}), ("https://x", "k"))
-        # our own PCs (the Legion): the admin token is enough, no app secret
+        # our own PCs (the pool PC): the admin token is enough, no app secret
         self.assertEqual(S.settings({"pack_server": "https://x", "pool_admin_token": "t"}), ("https://x", ""))
 
     def test_admin_token_goes_with_pack_downloads(self):
@@ -157,7 +157,7 @@ class SyncTest(unittest.TestCase):
             self.assertTrue(any("okunamadı" in line for line in logs))  # the bomb
             with mock.patch.object(S, "request", side_effect=AssertionError("indirmemeli")):
                 self.assertEqual(S.sync_packs(cfg, logs.append, folder=folder)["skipped"], "az önce bakıldı")
-            # A later start (the Legion may have published since) looks again: not a day, only SYNC_EVERY.
+            # A later start (the pool PC may have published since) looks again: not a day, only SYNC_EVERY.
             later = time.time() + S.SYNC_EVERY + 1
             with mock.patch.object(S, "request", side_effect=fake), mock.patch.object(S.time, "time", return_value=later):
                 self.assertNotIn("skipped", S.sync_packs(cfg, logs.append, folder=folder))

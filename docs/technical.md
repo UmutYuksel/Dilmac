@@ -1,203 +1,136 @@
-# Dilmaç: technical notes
+# Dilmaç: how it works
 
-**English** · [Türkçe](teknik.md) · [Back to the README](../README.md)
+**English** · [Back to the README](../README.md)
 
-*Dilmaç* is an old Turkish word for "interpreter". Live Turkish subtitles for PS5 games. While you play on the TV, a Windows PC reads the game's English subtitles,
-translates them into Turkish and shows them on the TV, right on top of the English text.
+For developers and the curious. Using the app is explained in the [README](../README.md).
 
 ```
 PS5 ──HDMI──> TV (you play here)
  │                        ▲
- │                        │ Wi-Fi: Turkish text, drawn over the game (Android/Google TV overlay app)
- └──Remote Play──> PC: reads the subtitle (Windows OCR) → translates (OPUS-MT on the PC / Ollama / Gemini / Google)
+ │                        │ Wi-Fi: the Turkish text, drawn over the game (the TV app)
+ └──picture──> PC: reads the subtitle (Windows OCR) → translates → sends it to the TV
 ```
 
-The PC gets the picture either from the official PS Remote Play window or straight from the PS5 (no Remote Play
-window, via [chiaki-ng](https://github.com/streetpea/chiaki-ng)'s library). The current tuning targets
-Grand Theft Auto VI; other games need their own layout settings (see [Other games](#other-games)).
+The PC takes the picture straight from the PS5 (Remote Play protocol, through
+[chiaki-ng](https://github.com/streetpea/chiaki-ng)'s library) or from the official PS Remote Play window. Nothing in
+the pipeline is tied to one game; what is known about a game lives in its glossary (`pc/glossary/*.json`) and its
+packs.
 
-**On Apple devices:** the same subtitles from an iPhone or a Mac, straight from the PS5 (no PC). The Mac app
-translates with a local LLM (Ollama) that keeps the slang, with Apple Translation filling in when the model is late
-or down. See [ios/README.md](../ios/README.md).
-
-> Status: a working personal project, being prepared for open source. The UI and the translations are Turkish; the
-> code and docs are English.
-
-## Features
-
-- **Translation without a key:** by default OPUS-MT (Helsinki-NLP, English→Turkish) runs on the PC's CPU with
-  CTranslate2 (~50-100 ms per line, the ~475 MB model is downloaded once). Better with slang: an LLM through
-  [Ollama](https://ollama.com) (~0.3-0.6 s per line on a mid-range GPU) or Gemini; Google Translate is the fallback.
-  Lines in the game pack always come first.
-- **Reads like a subtitle:** fixed text size, the Turkish box covers the English line, consecutive lines stack with
-  the previous one dimmed above, boxes fade in and out.
-- **Understands the screen:** speech, mission objectives, phone texts and signs are told apart by position;
-  overlapping subtitles (an NPC shouting while someone talks) each get their own box.
-- **Game packs:** lines already seen are translated once, in context, by a strong model and reused. A pack grows
-  with every session and teaches the small local model the game's tone.
-- **Speaker colors:** Lucia pink, Jason blue, other characters yellow, pedestrians/police gray. From the pack's
-  labels, and for new lines from the speaker's **voice** (TitaNet speaker embeddings via
-  [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)).
-- **Direct PS5 connection:** pair once with a PIN; afterwards no Remote Play window is needed. The PS5 is woken from
-  rest mode when needed. TV sound is not affected.
-
-## Requirements
-
-- Windows 10/11 PC on the same network as the PS5 and the TV.
-- The English OCR language pack for Windows.
-- Python 3.12 (for running from source) or the packaged `Dilmac.exe`.
-- An Android TV / Google TV (tested on a Philips 65PUS8808, Android 14) for the overlay app, or an LG webOS TV
-  (webOS 4+, 2018 and later), or a Samsung TV (Tizen 3.0+, 2017 and later). LG and Samsung are not yet tested on a
-  real TV.
-- Optional: an NVIDIA GPU for the local model (Ollama), a Gemini API key.
-- For the direct connection: a PSN account (a second, free account is recommended) and the PS5's Remote Play enabled.
-
-## Setup
-
-### 1. PC
-
-1. English OCR pack (in an administrator PowerShell):
-   ```powershell
-   Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"
-   ```
-2. Python packages:
-   ```powershell
-   py -m pip install -r pc\requirements.txt
-   ```
-3. Translation engine: the default `opus` needs nothing but the one-time model download (the GUI's "Modeli indir"
-   button, into `pc\models\`). For `local`, install Ollama and pull the model set in `local_model` (default
-   `gemma4:e4b-it-qat`); for `gemini`, get a key from https://aistudio.google.com/apikey.
-4. Copy `pc\config.example.json` to `pc\config.json` and fill in `tv_ip` and `game`.
-
-The GUI (`Dilmac.exe`, or `py pc\gui.py`) is an HTML page (`pc\ui\`) in an Edge WebView2 window (pywebview;
-`pc\gui_web.py` is its Python side). On first start a setup wizard walks through the computer checks, PS5 pairing, the
-TV (found on the network, brand recognized, install steps with live checks), the subtitle area and a test caption.
-The main screen has start/stop, PS5 / TV / translation / game cards, a to-do list with fix buttons and the live
-subtitles. Without WebView2 the older Tkinter GUI (`pc\gui_tk.py`) opens; `py pc\gui.py --tk` forces it.
-
-### 2. TV
-
-1. Settings → System → About → click "Android TV OS build" 7 times to enable developer options.
-2. Settings → System → Developer options → turn on USB debugging (and Wireless debugging if present).
-3. Press "Kur" in the GUI's TV row (the exe ships adb, no Android SDK needed) or run
-   `.\tv\install.ps1 -TvIp <TV_IP>`, and allow debugging on the TV when asked.
-
-#### LG TV (webOS)
-
-LG does not let apps draw over the HDMI input, so on LG the TV app (`tv-web/`, a web app) stays in front, shows the
-PS5's HDMI input inside itself and draws the subtitles above it. It connects to the PC (port 8788), not the other way
-round.
-
-1. Create a free account at https://webostv.developer.lge.com.
-2. On the TV, install **Developer Mode** from the LG Content Store, sign in, turn on **Dev Mode Status** (the TV
-   restarts).
-3. In the GUI's Settings pick **LG (webOS)** as the TV type and find the TV with "Ağda bul".
-4. In the Developer Mode app turn on **Key Server**, press "Kur" in the GUI's TV row and type the 6-character
-   passphrase shown on the TV. The PC fetches the TV's SSH key, builds the `.ipk`, installs it and opens it.
-
-From then on the app opens by itself when translation starts, is updated when `tv-web/` changes, and the 1000-hour
-developer mode session is renewed once a day. Allow the app in Windows Firewall when asked. If the PS5 switches the TV
-to its own input and the app goes to the background, turn off SIMPLINK (HDMI-CEC). Left/right on the TV remote picks the
-HDMI input; OK shows the connection info.
-
-#### Samsung TV (Tizen)
-
-Same idea as LG: the app shows the HDMI input inside itself (Tizen's TV window behind the page). Samsung only installs
-a package signed for that TV, so the PC signs it with certificates it requests with your free Samsung account.
-
-1. On the TV open the Apps screen, press **1 2 3 4 5** on the remote, turn **Developer mode** on and enter this PC's
-   address as **Host PC IP** (the GUI's Samsung window shows it). Restart the TV fully: hold the power button until
-   the Samsung logo appears.
-2. In the GUI's Settings pick **Samsung (Tizen)** as the TV type and find the TV with "Ağda bul".
-3. Press "Kur" in the GUI's TV row. The browser opens Samsung's sign-in page (only the first time); after you sign in
-   the PC requests the author and distributor certificates for the TV's DUID (kept in `pc\samsung\`, not in git),
-   builds and signs the `.wgt`, installs it over sdb and opens it.
-
-The PC's address is written into the package; if it changes, the TV app searches the network for it, and the next
-translation start reinstalls the package with the new address (no sign-in needed). Turn off Anynet+ (HDMI-CEC) and
-automatic source switching if the TV keeps leaving the app for the PS5's input.
-
-### 3. Direct PS5 connection (optional, recommended)
-
-In the GUI, press **Eşle** (Pair) in the PS5 row:
-
-1. **PSN ile giriş yap** opens Sony's own sign-in page in a small window (Microsoft Edge in app mode, with a fresh
-   temporary profile). Sign in with your PSN account; the password goes to Sony only. The app catches Sony's redirect
-   by itself and closes the window (`psn_login.py`). Without Edge or Chrome, the system browser opens and the
-   redirect address is pasted instead.
-2. On the PS5 open Settings → System → Remote Play → Link Device and type the 8-digit code into the app.
-
-The video source switches to "Doğrudan PS5" (direct) by itself. The pairing is stored in `pc\ps5-pairing.json`
-(private: it holds your account id and Remote Play keys). Close the official Remote Play app first: the PS5 accepts
-one Remote Play connection at a time.
-
-## How it works
+## Parts
 
 | Part | Module | What it does |
 |---|---|---|
-| Capture | `subtitler.py`, `ps5_direct.py` | Remote Play window (PrintWindow) or the direct chiaki stream (H.264 decoded with PyAV) |
-| Reading | `ocr.py` | Windows OCR on two preparations (raw / white text with dark shadow), picks the more English-looking read, sorts rows into speech / objective / dropped, splits overlapping subtitles |
-| Timing | `stabilizer.py` | decides when a line is stable enough to translate, when it was corrected, when it is gone |
-| Translation | `translation.py`, `pack.py` | per-sentence cache, game glossary (`glossary/*.json`), game pack (`packs/*.json`) with similar lines as examples, context of the last lines |
+| Capture | `subtitler.py`, `ps5_direct.py` | the direct PS5 stream (H.264 decoded with PyAV) or the Remote Play window (PrintWindow) |
+| Subtitle area | `autoregion.py` | finds where the subtitles are while playing (below) |
+| Reading | `ocr.py` | Windows OCR on two preparations (raw / white text with a dark shadow), picks the more English-looking read, sorts rows into speech / objective / dropped, splits overlapping subtitles |
+| Timing | `stabilizer.py` | when a line is stable enough to translate, when it was corrected, when it is gone |
+| Translation | `translation.py`, `pack.py` | game pack first, then a per-sentence cache, then the engine with the game's glossary and similar pack lines as examples |
 | Voice | `audio.py` | game audio from the direct stream, a clip per line, speaker profiles, cosine match |
-| TV | `tv/` | an overlay service listening on TCP 8787 for JSON messages |
-| GUI | `gui.py`, `gui_web.py`, `ui/`, `checks.py` | HTML in a WebView2 window (pywebview): setup wizard, main screen, settings, region picker; `gui_tk.py` is the Tkinter fallback |
+| TV | `tv/` (Android), `tv-web/` (LG, Samsung) | draws the Turkish text over the game |
+| GUI | `gui.py`, `gui_web.py`, `ui/`, `checks.py` | HTML in a WebView2 window (pywebview): setup wizard, main screen, settings; `gui_tk.py` is the Tkinter fallback |
+| Packs | `pack_server.py`, `nightly.py`, `pack_tool.py`, `server/` | the pack server, the pool job, the pack tools |
 
-The protocol between PC and TV is one JSON object per line, for example:
+## Reading the subtitles
+
+- **Subtitle area** (`autoregion.py`, `"region_mode": "auto"`): reading starts on a wide band of the lower picture.
+  After a few clean, centered subtitles the band's top comes down to just above the highest one, with room for two more
+  rows; the bottom never moves up, so objective text below the subtitles is never cut. A subtitle reaching the top edge
+  widens the band at once, so does a long quiet spell. The band only narrows on a frame with no text. The learned band
+  is kept per game (`regions.json`). `"region_mode": "manual"` uses the area drawn in the settings instead.
+- **Two preparations** (`ocr.py`): the area is read as it is; if that is not clean English it is read once more with
+  only "white text + a dark shadow" pixels kept, and the more English-looking read wins. That works on bright
+  backgrounds (sky, a white shirt). Turkish text (PS5 menus and notifications) is never translated.
+- **Rows** (`ocr.classify`, the glossary's `screen` section): when a game's layout is known, a row whose center is not
+  at the picture's center is dropped (phone messages, signs, button hints) and a centered row below `objective_y` is
+  objective text, translated and shown apart. Without a layout, short rows stuck to the area's edge are dropped.
+- **Overlapping subtitles** (`ocr.split_into_blocks`, `subtitler.process_blocks`): some games stack a few subtitles
+  (a passer-by shouting while someone talks). The wrapped rows of one subtitle sit closer together than separate
+  subtitles; the threshold is the glossary's `block_step`. Each subtitle is tracked, translated and shown in its own box.
+- **Stabilizer** (`stabilizer.py`): a clean line ending in punctuation is translated on its first frame. Half-faded
+  reads are not translated, different reads of the same line are not translated again, a growing line only sends its
+  new sentence, a better read corrects the translation once.
+
+## Translating
+
+- **Order:** the glossary's ready lines, then the game pack, then the per-sentence cache (`translation-cache.json`),
+  then the engine. Engines: OPUS-MT on the CPU (CTranslate2), a local model through Ollama, Gemini, Google Translate as
+  the fallback.
+- **The prompt** gets the game's name, the names to keep and the terms that occur in the line (glossary), the last
+  three lines for context, and the three most similar pack lines as examples, so a small model picks up the game's
+  tone.
+- **Speaker names** the game writes before a line ("JASON:", or a colored name OCR misreads as "Jåson:") are split
+  off, mapped to the known characters, kept untranslated, and used as the line's speaker.
+- **Glossary** (`pc/glossary/<game>.json`): `keep` (names), `aliases` (other names of the game), `nicknames`,
+  `address_terms` and `terms` (preferred Turkish), `lines` (ready translations, e.g. WASTED → ÖLDÜN), `screen` (the
+  layout thresholds) and `colors` (speaker colors). A new game works without one; a glossary makes it better.
+
+## Packs
+
+- **Hand-made packs** (`pc/packs/<game>.json`, a private repo): lines seen while playing, translated once with the
+  scene's context and labeled with their speaker. `pack_tool.py pending` lists the lines no pack has yet, scene by
+  scene; `pack_tool.py add` merges a translated file; `pack_tool.py publish` signs and uploads.
+- **The pool:** lines no pack had are sent to the pack server (only the English text and the game). A pool job
+  (`nightly.py`) translates them every 10 minutes with a local model and publishes the `pool-<game>` pack; the
+  hand-made pack wins over it.
+- **No English text is published.** Game subtitles belong to their publishers. The server and the exe give the apps
+  hashed copies only (`pack.to_hashed`): the Turkish lines under a hash of the normalized English, plus a MinHash of
+  its letter trigrams so lines with a misread letter or two are still found. Hashed lines give the model no prompt
+  examples.
+
+The pack server, its API and its security: [server/README.md](../server/README.md).
+
+## Speaker colors and voices
+
+- The pack labels a line's speaker; on the TV the text takes that speaker's color from the glossary's `colors`
+  (main characters their own color, other characters yellow, pedestrians and police gray). Unlabeled lines stay white.
+- **Voice** (`audio.py`, direct connection only): a mono 16 kHz clip of every new line is saved, and after 1.6 s its
+  voice vector (NVIDIA TitaNet-small through sherpa-onnx) is compared with the characters' profiles; a close enough
+  match colors the box. Profiles are learned from lines whose speaker is known; `voice_tool.py profile` rebuilds them
+  and `voice_tool.py validate` measures them. The model (`nemo_en_titanet_small.onnx`, 40 MB) is downloaded by the
+  release build; without it voice recognition stays off.
+
+## TV apps
+
+- **Android / Google TV** (`tv/`): an overlay service listening on TCP 8787; installed over adb from the app.
+- **LG webOS and Samsung Tizen** (`tv-web/`): these TVs do not let apps draw over the HDMI input, so the app stays in
+  front, shows the PS5's HDMI input inside itself and draws the subtitles above it; it connects to the PC (port 8788).
+  The PC builds, signs and installs the package (LG: developer mode over SSH; Samsung: certificates for that TV).
+
+The protocol is one JSON object per line, for example:
 
 ```json
 {"type": "show", "id": "speech", "text": "Hadi gidelim.", "ttl": 10, "box": [0.33, 0.886, 0.34, 0.029],
  "lineh": 0.0296, "opacity": 0.9, "color": "#8CCBFF", "fade_ms": 180, "new": true, "old_secs": 3}
 ```
 
-## Game packs
-
-Every translated line is written to `pc\lines\<day>.jsonl`. After a session the pack is updated:
+## Running from source
 
 ```powershell
-py pc\pack_tool.py pending                 # lines not in the pack yet, scene by scene -> pc\lines\pending.json
-# translate them with the scene's context, label the speakers, save {"lines": {...}, "speakers": {...}}
-py pc\pack_tool.py add translations.json   # merged into pc\packs\gta6.json
-py pc\voice_tool.py profile                # rebuild the voice profiles from the newly labeled clips
-py pc\voice_tool.py validate               # leave-one-out accuracy of the voice profiles
+Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"   # English OCR, in an administrator PowerShell
+py -m pip install -r pc\requirements.txt
+py pc\gui.py                                                         # the app
 ```
 
-Our own PCs (with `pool_admin_token`) send the voice vectors of every saved clip to the pack server, never the
-audio, so the voice profiles can be built on another PC (the Legion) that has neither the clips nor the voice model:
-there `voice_tool` reads the server's vectors (or with `--server` anywhere). Clips saved before this existed are sent
-once with `py pc\voice_tool.py upload` on the PC that has them.
+Useful commands:
 
-Step by step (with the pool's lines too): [PACKS.md](../PACKS.md).
-
-> **Copyright note:** game subtitles belong to their publishers, so no pack with English text is published. The
-> hand-made packs live in a separate private repo (cloned into `pc\packs`). The pack server and the exe give every
-> app hashed copies only (`pack.to_hashed`): the Turkish lines under a hash of the normalized English, plus a MinHash
-> of its letter trigrams so lines with a misread letter or two are still found (on the GTA VI pack: one misread
-> letter, 727 of 800 found against 738 with the text, no wrong line). Hashed lines give the model no prompt examples.
-> Our own PCs (admin token) download the full copies.
-
-## Other games
-
-The pipeline is game independent; the GTA VI specifics live in `pc\glossary\gta6.json`:
-`screen` (`center_tol`, `objective_y`, `block_step`), names to keep, nicknames, terms, colors. A new game needs its
-own glossary file and a subtitle region (picked in the GUI's "Altyazı alanı" tab). Voice profiles are kept per game.
-`pc\glossary\hogwarts-legacy.json` (2026-11-27) is the second one: names and spells kept, the Turkish Harry Potter
-books' terms (house = bina, goblin = cin), no `screen` measurements yet. Lines without a pack are translated live and
-go to the pool, which the Legion translates and "update the packs" ([PACKS.md](../PACKS.md)) reviews.
+- `py pc\subtitler.py --image frame.png`: reads a screenshot (no PS5 needed).
+- `py pc\subtitler.py --translate "Dude, where are you?"`: translates one line.
+- `py pc\subtitler.py --tv-test "Merhaba"`: sends a test caption to the TV.
+- `"save_frames": true` in `config.json`: every translated line's area image goes to `frames\` with its reads and
+  timings, for OCR tuning. The log is `log.txt`.
 
 ## Development
 
 ```powershell
-py -m unittest discover -s pc\tests        # 100+ tests, no PS5/TV needed
+py -m unittest discover -s pc\tests        # no PS5 or TV needed
 py pc\build_exe.py                          # one-file Dilmac.exe (PyInstaller)
-.\tv\build.ps1                              # TV APK without Gradle (Android SDK + JDK 17)
+.\tv\build.ps1                              # the Android TV APK without Gradle (Android SDK + JDK 17)
 ```
 
-Releases build themselves: every push to `main` that touches the Windows app runs
-`.github/workflows/release.yml`, which builds the chiaki bridge, the TV app, `Dilmac.exe` and the setup on a GitHub
-Windows runner and publishes a release with `latest.json`. The app (`pc/updater.py`) checks that file at start and
-every few hours and shows an **Update** button; one click downloads, checks the SHA-256, installs and restarts. The
-workflow needs two repository secrets, set once from the Windows PC with `py pc\build_exe.py --set-ci-secrets`.
+Releases build themselves: every push to `main` that touches the Windows app runs `.github/workflows/release.yml`,
+which builds the chiaki bridge, the TV app, `Dilmac.exe` and the setup on a GitHub Windows runner and publishes a
+release with `latest.json`. The app (`pc/updater.py`) checks it at start and every few hours; one click downloads,
+checks the SHA-256, installs and restarts.
 
 The chiaki bridge (`pc\chiaki_bridge\bridge.c`) is built in an MSYS2 UCRT64 shell:
 
@@ -205,34 +138,10 @@ The chiaki bridge (`pc\chiaki_bridge\bridge.c`) is built in an MSYS2 UCRT64 shel
 bash pc/chiaki_bridge/build.sh <chiaki-ng source> <build dir> pc/chiaki_bridge/bin
 ```
 
-The speaker model (`nemo_en_titanet_small.onnx`, 40 MB, from the
-[sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)) goes into
-`pc\voices\model\`; without it voice recognition stays off.
+The Mac and iPhone apps are in `ios/` ([ios/README.md](../ios/README.md)).
 
-Data written by older versions of the app (Turkish file and field names) is migrated once on start
-(`paths.migrate_old_data`).
+## Adding a game
 
-## Privacy
-
-- Only the read subtitle text leaves the PC, and only when Gemini or the Google fallback is used. With the local
-  model nothing leaves the PC.
-- No picture, audio, PSN data or usage statistics are sent anywhere. PC ↔ TV traffic stays on the home network.
-- Private files are kept out of git (see `.gitignore`): `config.json`, `ps5-pairing.json`, logs, recorded frames,
-  voice clips and profiles, the translation cache.
-
-## License
-
-The app links [libchiaki](https://github.com/streetpea/chiaki-ng) (AGPL-3.0), so it is distributed under the
-**GNU Affero General Public License v3.0**.
-
-## Acknowledgments
-
-- [chiaki-ng](https://github.com/streetpea/chiaki-ng) for the PS5 Remote Play protocol implementation.
-- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and NVIDIA's TitaNet for speaker embeddings.
-- CouchSubs for the idea of community-built subtitle packs and for the on-computer OPUS-MT default (no code was taken
-  from it).
-- [OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT) (Helsinki-NLP, `opus-mt-tc-big-en-tr`, CC-BY 4.0) and
-  [CTranslate2](https://github.com/OpenNMT/CTranslate2) (MIT) for the translation on the PC.
-
-Not affiliated with Sony Interactive Entertainment or any game publisher. "PlayStation" and "PS5" are trademarks of
-Sony Interactive Entertainment Inc.
+1. Play it with any game name: lines are translated live and go to the pool, so its pack starts to grow.
+2. For better results add `pc/glossary/<game>.json`: the names to keep, the game's other names, its terms. Measure
+   its `screen` values (subtitle center tolerance, objective line, row step) from saved frames if the game needs them.

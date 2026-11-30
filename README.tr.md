@@ -2,8 +2,8 @@
 
 [English](README.md) · **Türkçe**
 
-PS5'te oynarken oyunun İngilizce altyazılarını Türkçeye çevirir ve TV'de, oyunun üstünde, İngilizce altyazının
-tam yerinde gösterir. *Dilmaç* eski Türkçede "tercüman" demek.
+Türkçe altyazısı olmayan PS5 oyunları için: oynarken oyunun İngilizce altyazılarını Türkçeye çevirir ve TV'de, oyunun
+üstünde, İngilizce altyazının tam yerinde gösterir. *Dilmaç* eski Türkçede "tercüman" demek.
 
 ![Dilmaç çalışırken: ekranda son çevrilen altyazılar](docs/images/main.png)
 
@@ -22,7 +22,8 @@ PS5 ──HDMI──> TV  (sen burada oynarsın, Türkçe altyazı oyunun üstü
     denenmedi.
 - Bir **PSN hesabı**. İkinci, ücretsiz bir hesap önerilir: oyunu kendi hesabınla oynamaya devam edersin.
 
-Şimdilik en iyi **Grand Theft Auto VI** ile çalışır. Başka oyunlarda da çalışır, ama altyazı alanını kendin seçersin.
+İngilizce altyazısı olan her oyunda çalışır. Bir oyun ne kadar oynanırsa çevirisi o kadar iyileşir: daha önce görülmüş
+satırlar oyunun **paketine** girer ve bir dahakine hazır, özenli çeviriyle gelir.
 
 ## Kurulum
 
@@ -76,9 +77,15 @@ için:
 
 LG ve Samsung'da adımlar farklı. Uygulama hepsini aynı yerde, canlı ✓ işaretleriyle gösterir.
 
-### 5. Oyun ve altyazı alanı
+### 5. Oyun
 
-Oyunu seç. GTA VI için altyazı alanı hazır. Başka bir oyunda altyazının çıktığı yeri fareyle çiz.
+![Oyun adımı](docs/images/setup-game.png)
+
+Oynayacağın oyunu seç. Her kartın altında o oyun için nelerin hazır olduğu yazar: çeviri paketinde kaç satır var,
+kaç karakter sesinden tanınıyor. Oyun listede yoksa **Listede yok mu?** kutusuna adını yaz; paketi oynadıkça oluşur.
+
+Altyazının ekrandaki yerini seçmen gerekmez: uygulama oynarken kendisi bulur, uzun bir altyazı çıkınca alanı
+genişletir.
 
 ### 6. Deneme
 
@@ -98,10 +105,10 @@ Bir şey eksikse ana ekranın üstünde ne olduğu ve düzeltme düğmesi çıka
 
 - **Güncelleme kendiliğinden gelir.** Yeni sürüm çıkınca üstte **Güncelle** düğmesi çıkar. Tek tıkla kurulur,
   ayarların kalır.
-- **Konuşan rengi:** Lucia pembe, Jason mavi, diğer karakterler sarı, yaya ve polis gri. Konuşanı bilinmeyen satır
-  beyaz kalır. Oyunda "konuşan adı" açıksa ad da altyazıyla birlikte Türkçe satırın başında görünür.
-- **Oyun paketi:** daha önce görülmüş satırlar bir kez özenle çevrilip pakete girer ve bir dahakine anında, daha
-  iyi çeviriyle gelir. Paket herkesin oynadıkça gördüğü satırlarla büyür.
+- **Konuşan rengi:** paketi olan oyunlarda ana karakterler kendi renginde, diğer karakterler sarı, yaya ve polis gri
+  görünür. Konuşanı bilinmeyen satır beyaz kalır. Oyunda "konuşan adı" açıksa ad da Türkçe satırın başında görünür.
+- **Oyun paketi:** herkesin oynarken gördüğü yeni satırlar ortak havuza gider, çevrilir ve oyunun paketine girer.
+  Böylece bir oyunu ne kadar çok kişi oynarsa çevirisi o kadar hızlı ve iyi olur.
 - **Mac ve iPhone:** aynı altyazılar bilgisayarsız da alınabilir: [ios/README.md](ios/README.md).
 
 ## Sorun mu var?
@@ -110,7 +117,7 @@ Bir şey eksikse ana ekranın üstünde ne olduğu ve düzeltme düğmesi çıka
 |---|---|
 | TV'de yazı çıkmıyor | Ayarlar → TV → **TV'yi değiştir**, sonra **Uygulamayı kur**'a yeniden bas. |
 | PS5 bulunamıyor | PS5 açık ve aynı ağda mı? Güvenlik Duvarı'nda Dilmaç'a **Özel ağ** izni ver. |
-| Altyazı yanlış okunuyor | Ayarlar → Bağlantı → **Altyazı alanını düzenle**, alanı altyazıya göre yeniden çiz. |
+| Altyazı kesik ya da yanlış okunuyor | Biraz oyna, alan kendini ayarlar. Olmazsa Ayarlar → Altyazılar → **Elle çiz**. |
 | Yazı çok büyük / küçük | Ayarlar → TV → **Yazı boyutu**, yanındaki düğmeyle TV'de hemen dene. |
 | İngilizce kutunun altından görünüyor | Ayarlar → TV → **Kutu opaklığı**'nı yükselt. |
 | LG / Samsung TV uygulamayı arkaya atıyor | TV ayarlarında SIMPLINK'i (LG) ya da Anynet+'yı (Samsung) kapat. |
@@ -129,8 +136,8 @@ Günlük, ayarlardaki **Günlük** sekmesinde.
 
 ## Daha fazlası
 
-- Nasıl çalışır, elle kurulum, geliştirme: [docs/teknik.md](docs/teknik.md)
-- Oyun paketlerinin güncellenmesi: [PACKS.md](PACKS.md)
+- Nasıl çalışır, kaynak koddan çalıştırma, geliştirme (İngilizce): [docs/technical.md](docs/technical.md)
+- Paket sunucusu, gizlilik ve güvenlik ayrıntıları (İngilizce): [server/README.md](server/README.md)
 
 ## Lisans
 
