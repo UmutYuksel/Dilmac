@@ -1066,6 +1066,7 @@ function mockApi() {
       { ip: '192.168.1.65', kind: 'android', label: 'Android TV', name: '', state: 'Dilmaç uygulaması açık' }]),
     tv_check: async (ip, kind) => wait(300, { pc_ip: '192.168.1.55', status: { level: kind === 'samsung' ? 'bad' : 'ok', txt: kind === 'samsung' ? 'Geliştirici modu kapalı' : 'Hazır', data: {} },
       items: kind === 'samsung' ? [{ ok: true, txt: 'TV ağda bulundu: Samsung Q80 (55)' }, { ok: false, txt: 'Developer mode açık' }, { ok: false, txt: 'Host PC IP: — (bu bilgisayar 192.168.1.55)' }, { ok: false, txt: 'Samsung sertifikası alındı, uygulama kuruldu' }]
+        : kind === 'android' ? [{ ok: true, txt: 'TV ağda bulundu' }, { ok: true, txt: 'Ağ hata ayıklaması (USB hata ayıklama) açık' }, { ok: true, txt: 'Dilmaç uygulaması açık' }]
         : [{ ok: true, txt: 'TV ağda bulundu' }, { ok: true, txt: 'Developer Mode açık' }, { ok: true, txt: 'Key Server açık' }, { ok: true, txt: 'Uygulama kuruldu' }] }),
     select_tv: async (ip, kind, name) => { Object.assign(cfg, { tv_ip: ip, tv_type: kind, tv_name: name }); return { ok: true, state: state() }; },
     install_tv: async () => { for (const l of ['TV\'nin anahtarı alınıyor…', 'Paket TV\'ye gönderiliyor (14 KB)…', 'TV\'de kuruluyor…']) { await wait(500); window.py.events([{ event: 'install', line: l }]); } return { ok: true }; },
