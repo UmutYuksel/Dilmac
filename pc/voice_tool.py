@@ -109,6 +109,58 @@ def speaker_of(k: dict, pack_) -> str | None:
     return k.get("label") or (pack_.speaker_by_sentence(k["en"]) if pack_ is not None else None) or k.get("speaker")
 
 
+# The name the game shows before the line is read by OCR, so one voice gets many labels ("Y ago", "Dr. Meele",
+# "Staff Mernber") and a word before a colon becomes a "name" ("Yeah:", "C'mon:"). clean_labels folds a misread into
+# the character it was read from, a role into "pedestrian" and drops what is not a person.
+EXTRA_ROLES = {"vagrant", "vagrants", "hostage", "victim", "paramedic", "paramedics", "stylist", "hairdresser"}
+NOT_NAMES = {"yeah", "unknownlanguage"}
+MIN_NAME_CLIPS = 3  # a name read fewer times than this (and not a character of the pack) is a misread, not a voice
+
+
+def clean_labels(labeled: list[tuple[dict, str | None]], pack_) -> list[tuple[dict, str | None]]:
+    import difflib
+
+    import textutil as M
+
+    chars = list(pack_.characters()) if hasattr(pack_, "characters") else []
+
+    def role_or_name(s: str | None) -> str | None:
+        if not s or s in S.GROUP_LABELS or s in chars:  # speaker_label would take "Wyman" for "woman"
+            return s
+        plain = M.strip_marks(s).casefold()
+        key = M.ocr_key(s)
+        if not key or key in NOT_NAMES or M.language_tag(s) or any(w in plain for w in ("language", "langu", "spanish")):
+            return None
+        if all(M.strip_marks(w).casefold().strip(".'’") in EXTRA_ROLES
+               or difflib.SequenceMatcher(None, M.ocr_key(w), "vagrants").ratio() >= 0.8 for w in s.split()):
+            return "pedestrian"
+        return M.speaker_label(s)
+
+    first = [(k, role_or_name(s)) for k, s in labeled]
+    counts = collections.Counter(s for _, s in first if s and s not in S.GROUP_LABELS)
+    # the cast: the pack's characters, then the names read often enough, each kept only if it is not a misread of
+    # a more frequent one
+    cast: list[str] = list(chars)
+    for name, n in counts.most_common():
+        if n >= PUBLISH_MIN and M.canonical_name(name, cast) not in cast:
+            cast.append(name)
+
+    def canonical(s: str | None) -> str | None:
+        if not s or s in S.GROUP_LABELS:
+            return s
+        name = M.canonical_name(s, cast)
+        if name in cast:
+            return name
+        key = M.ocr_key(name)
+        for c in cast:  # short names ("Miaa", "Miia" -> "Mia"): canonical_name compares only from 4 letters
+            kc = M.ocr_key(c)
+            if 3 <= len(kc) <= 4 and difflib.SequenceMatcher(None, key, kc, autojunk=False).ratio() >= 0.85:
+                return c
+        return name if counts[s] >= MIN_NAME_CLIPS else None
+
+    return [(k, canonical(s)) for k, s in first]
+
+
 def prepare():
     """(config, game title, pack)."""
     import subtitler as A
@@ -188,7 +240,7 @@ def main(argv=None) -> int:
         records = server_records(root, cfg, game_title)
     else:
         records = [k for k in read_records(root) if k.get("game", game_title) == game_title]
-    labeled = [(k, speaker_of(k, pack_)) for k in records]
+    labeled = clean_labels([(k, speaker_of(k, pack_)) for k in records], pack_)
     counter = collections.Counter(speaker for _, speaker in labeled if speaker)
     print(f"{game_title}: {len(records)} ses parçası{' (sunucudaki ses vektörleri)' if from_server else ''}, "
           f"{sum(counter.values())} tanesinin söyleyeni belli.")

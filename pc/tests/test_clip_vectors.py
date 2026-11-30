@@ -226,5 +226,26 @@ class PoolPcEquivalenceTest(unittest.TestCase):
         self.assertIn("Windows bilgisayar", out.getvalue())
 
 
+class CleanLabelsTest(unittest.TestCase):
+    """Speaker names misread by OCR are folded into one voice before the profiles are built."""
+
+    class Pack:
+        def characters(self):
+            return ["Jason", "Lucia", "Wyman", "Dunk"]
+
+    def clean(self, labels: list[str | None]) -> list[str | None]:
+        return [s for _, s in V.clean_labels([({}, s) for s in labels], self.Pack())]
+
+    def test_misreads_roles_and_non_names(self):
+        labels = ["Yago"] * 6 + ["Mia"] * 6 + ["Dr. Merle"] * 6 + [
+            "Y ago", "Miaa", "Dr. Meele", "Staff Member", "Vagrants", "Unknown Language", "Yeah", "Gan", "pedestrian"]
+        self.assertEqual(self.clean(labels)[18:], [
+            "Yago", "Mia", "Dr. Merle", "pedestrian", "pedestrian", None, None, None, "pedestrian"])
+
+    def test_pack_characters_are_not_taken_for_roles(self):
+        # speaker_label alone would read "Wyman" as "woman" and "Dunk" as "drunk"
+        self.assertEqual(self.clean(["Wyman", "Dunk", "Jåson"]), ["Wyman", "Dunk", "Jason"])
+
+
 if __name__ == "__main__":
     unittest.main()
