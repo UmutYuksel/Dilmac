@@ -53,6 +53,16 @@ def coverage(short: str, long_vec: str) -> float:
     return sum(b.size for b in blocks) / len(ka)
 
 
+def piece_coverage(short: str, long_vec: str) -> float:
+    """Like coverage, but only runs of 4+ letters count: is short a piece cut out of long (one row of a wrapped
+    subtitle, a few words read during a fade), not a short text whose letters happen to be scattered in long."""
+    ka, k_long = ocr_key(short), ocr_key(long_vec)
+    if not ka:
+        return 0.0
+    blocks = difflib.SequenceMatcher(None, ka, k_long, autojunk=False).get_matching_blocks()
+    return sum(b.size for b in blocks if b.size >= 4) / len(ka)
+
+
 # ---------------------------------------------------------------- words
 
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)*", re.UNICODE)

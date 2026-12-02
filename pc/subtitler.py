@@ -664,9 +664,11 @@ async def run(cfg: dict, notify=None) -> None:
         if tr.strip() == "-":
             log(f"[atlandı] {text}")
             notify("skipped", txt=text, track=track.name)
+            drop_stale(track, my_gen, text == en_key)
             return
         if M.text_key(tr) == M.text_key(text):
             log(f"[aynı kaldı, gösterilmedi] {text}")  # place name, exclamation: the box must not show the same English
+            drop_stale(track, my_gen, text == en_key)
             return
         now = time.perf_counter()
         ms = (now - t0) * 1000
@@ -683,6 +685,16 @@ async def run(cfg: dict, notify=None) -> None:
         if save:
             append_record("translations.jsonl", {"time": time.strftime("%H:%M:%S"), "track": track.name, "en": text, "tr": tr,
                                       "source": src, "translate_ms": round(ms), "total_ms": round(total)})
+
+    def drop_stale(track: Track, my_gen: int, whole: bool) -> None:
+        """A new line took the box's place but has nothing to show (skipped, or the same in Turkish): the previous
+        line's translation must not stay over it (2026-12-02: Jason's line stayed on the TV over Lucia's next one).
+        Not when only a new part of the line was translated: the earlier part's translation is still right."""
+        if not whole or my_gen != track.gen or not track.shown_tr or track.hidden:
+            return
+        track.sent_gen = my_gen
+        tv.send({"type": "clear", "id": track.tv_id})
+        track.shown_tr, track.end_time = "", time.monotonic()
 
     def start(track: Track, en_key: str, text: str, new: bool, wait_ms: float = 0.0) -> None:
         task = asyncio.create_task(translate_and_send(track, track.gen, en_key, text, new,
@@ -772,6 +784,11 @@ async def run(cfg: dict, notify=None) -> None:
         # subtitles. A garbled read is caught by the position match.
         return bool(ref) and (d.is_same(txt, ref) or d.is_extension(txt, ref))
 
+    def holds_line(slot: Track, txt: str) -> bool:
+        """Is txt the line this slot tracks as a whole (not the line grown by another subtitle below it)."""
+        ref = slot_text(slot)
+        return bool(ref) and slot.stabilizer.is_same(txt, ref)
+
     def split_by_known(blocks_: list) -> list:
         """Two separate subtitles whose gap was measured just under the threshold and taken for one (the measurement
         varies ±0.003 per frame; wrapped row ~0.044, separate subtitle ~0.053): if the upper or lower part is a
@@ -782,15 +799,38 @@ async def run(cfg: dict, notify=None) -> None:
         limit = layout.block_step - 0.003
 
         def split_rows(rows_: list) -> list:
+            whole = O.joined(rows_)
+            if any(holds_line(slot, whole) for slot in slots):
+                return [O.Block(whole, O.bounding(rows_), len(rows_), rows_)]  # a tracked two-row line: one subtitle
             for k in range(1, len(rows_)):
                 if rows_[k].y - rows_[k - 1].y <= limit:
                     continue
                 top, bottom = O.joined(rows_[:k]), O.joined(rows_[k:])
                 if any(same_subtitle(slot, top) or same_subtitle(slot, bottom) for slot in slots):
                     return [O.Block(top, O.bounding(rows_[:k]), k, rows_[:k]), *split_rows(rows_[k:])]
-            return [O.Block(O.joined(rows_), O.bounding(rows_), len(rows_), rows_)]
+            return [O.Block(whole, O.bounding(rows_), len(rows_), rows_)]
 
         return [p for b in blocks_ for p in (split_rows(b.rows) if len(b.rows) >= 2 else [b])]
+
+    def join_by_known(blocks_: list) -> list:
+        """The other way round: the rows of one wrapped subtitle measured just over the threshold and taken for two
+        (2026-12-02, GTA VI: "Lucia: Huh. Same. Haven't heard anything since we gave him the" / "money."). If a slot
+        tracks them together as one line, they stay one: otherwise the lower row opened a box of its own over the line's
+        box and the upper row was translated as a half sentence."""
+        if not slots:
+            return blocks_
+        out: list = []
+        for b in blocks_:
+            prev = out[-1] if out else None
+            if (prev is not None and prev.rows and b.rows and M.split_speaker(b.txt)[0] is None
+                    and b.rows[0].y - prev.rows[-1].y <= layout.block_step + O.WRAP_SLACK):
+                rows_ = prev.rows + b.rows
+                whole = O.joined(rows_)
+                if any(holds_line(slot, whole) for slot in slots):
+                    out[-1] = O.Block(whole, O.bounding(rows_), len(rows_), rows_)
+                    continue
+            out.append(b)
+        return out
 
     def match_blocks(blocks_: list) -> dict:
         """block index -> slot. First by text (found even if the game scrolled the subtitle up), then the slot in the
@@ -826,7 +866,7 @@ async def run(cfg: dict, notify=None) -> None:
         slots.remove(slot)
 
     def process_blocks(reading: O.Reading, img) -> None:
-        blocks_ = split_by_known(reading.blocks_) if reading.txt else []
+        blocks_ = join_by_known(split_by_known(reading.blocks_)) if reading.txt else []
         assigned = match_blocks(blocks_)
         now_ = time.monotonic()
         active: list[Track] = []
@@ -835,15 +875,20 @@ async def run(cfg: dict, notify=None) -> None:
             if slot is None:
                 continue
             old = slot.bbox
-            slot.bbox, slot.line_count, slot.last_reading = b.bbox, max(1, b.line_count), b.txt
-            slot.signature = O.box_signature(img, b.bbox, layout)
+            box, n = b.bbox, max(1, b.line_count)
+            sent = slot.stabilizer.sent
+            if (old is not None and sent is not None and n < slot.line_count and b.bbox[1] >= old[1] - 0.01
+                    and b.bbox[1] + b.bbox[3] <= old[1] + old[3] + 0.01 and slot.stabilizer.is_same(b.txt, sent.txt)):
+                box, n = old, slot.line_count  # one row of the tracked line was missed: the box still covers all of it
+            slot.bbox, slot.line_count, slot.last_reading = box, n, b.txt
+            slot.signature = O.box_signature(img, box, layout)
             active.append(slot)
             if slot.hidden:
                 # It was hidden because it was not read for a frame; its text is still in place (or moved): show it again.
                 slot.hidden = False
                 if slot.stabilizer.sent is not None and slot.shown_tr:
                     show(slot, slot.shown_tr, ttl, moving=True)
-            elif old is not None and slot.end_time > now_ and abs((old[1] + old[3]) - (b.bbox[1] + b.bbox[3])) > 0.01:
+            elif old is not None and slot.end_time > now_ and abs((old[1] + old[3]) - (box[1] + box[3])) > 0.01:
                 # The game scrolled the subtitle (a new one came below): move its TV box with it.
                 txt = slot.shown_tr or slot.recent_tr.get(slot.shown_en, "")
                 if txt and txt != "-":

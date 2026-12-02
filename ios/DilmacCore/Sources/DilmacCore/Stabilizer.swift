@@ -35,6 +35,7 @@ public final class Stabilizer {
     static let stableMs = 250.0
     static let garbledStableMs = 700.0
     static let retryMs = 1000.0
+    static let pieceMinChars = 10  // a shorter piece ("Yes.", "Go!") may well be a new line
 
     private let lexicon: Lexicon
     private let clock: () -> Double
@@ -71,7 +72,12 @@ public final class Stabilizer {
         if isExtension(reading, of: line) { return false }
         if TextUtil.similarity(a, b) >= 0.8 { return true }
         let ka = TextUtil.ocrKey(a).unicodeScalars.count, kb = TextUtil.ocrKey(b).unicodeScalars.count
-        return ka < kb && Double(ka) >= 0.4 * Double(kb) && TextUtil.coverage(a, b) >= 0.85
+        if ka >= kb { return false }
+        // Partial read: a piece of the line was read (text fading / on a bright background)
+        if Double(ka) >= 0.4 * Double(kb) && TextUtil.coverage(a, b) >= 0.85 { return true }
+        // A piece cut out of the line, however short: one row of a two-row subtitle (OCR missed the other row for a
+        // frame) or a few of its words read while it fades into the next one (pc/stabilizer.py is_same).
+        return ka >= Self.pieceMinChars && TextUtil.pieceCoverage(a, b) >= 0.85
     }
 
     // MARK: main entry

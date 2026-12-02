@@ -54,6 +54,23 @@ class SplitBlocksTest(unittest.TestCase):
                              row_("here's the thing: money, cars and 10:30 sharp.", 0.885)], 0.049)
         self.assertEqual(len(b), 1)
 
+    def test_wrapped_row_without_tall_letters_stays(self):
+        """2026-12-02: "money." has no capitals or tall letters, so its top edge was measured past the threshold and
+        the row became a subtitle of its own (its box over the line's box)."""
+        b = O.split_into_blocks([row_("Lucia: Huh. Same. Haven't heard anything since we gave him the", 0.835),
+                             row_("money.", 0.886)], 0.049)
+        self.assertEqual(len(b), 1)
+        b = O.split_into_blocks([row_("Look, you can have all the best intentions in the world,", 0.835),
+                             row_("but at the end of the day it's dirty work.", 0.887)], 0.049)
+        self.assertEqual(len(b), 1)
+
+    def test_finished_line_and_capital_still_split(self):
+        b = O.split_into_blocks([row_("Stay the fuck there!", 0.833), row_("Not cool, come on man, quit it!", 0.886)],
+                                0.049)
+        self.assertEqual(len(b), 2)
+        b = O.split_into_blocks([row_("Hey, what are you doing", 0.800), row_("Get back here!", 0.870)], 0.049)
+        self.assertEqual(len(b), 2)  # past the slack even mid-sentence
+
     def test_no_split_without_threshold(self):
         self.assertEqual(len(O.split_into_blocks([row_("A.", 0.78), row_("B.", 0.833)], 0.0)), 1)
 
@@ -62,6 +79,13 @@ class SplitBlocksTest(unittest.TestCase):
         cfg = {**A.DEFAULTS, "region": {"left": 0.1, "top": 0.7, "width": 0.8, "height": 0.3}}
         self.assertGreater(A.make_layout(cfg, glossary).block_step, 0.04)
         self.assertEqual(A.make_layout({**cfg, "split_blocks": False}, glossary).block_step, 0.0)
+
+
+def rows_reading(*rows):
+    """A reading split into blocks by the real rule (ocr.split_into_blocks, GTA VI threshold)."""
+    rs = [O.OcrLine(m, 0.3, y, 0.4, 0.030) for m, y in rows]
+    return O.Reading(txt=O.joined(rs), bbox=O.bounding(rs), line_count=len(rs),
+                     blocks_=O.split_into_blocks(rs, 0.049), prep="raw")
 
 
 def reading(*blocks_):
@@ -78,7 +102,7 @@ class BlockModeTest(unittest.TestCase):
     """run() in separate subtitle mode: every block in its own box, a shifting block shifts on the TV too, texts do not
     merge."""
 
-    def run_scenario(self, scenario, **setting):
+    def run_scenario(self, scenario, translator=None, **setting):
         frames = list(scenario)
         received = []
 
@@ -124,7 +148,7 @@ class BlockModeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(D, "PS5Stream", Track), mock.patch.object(D, "is_paired", return_value=True), \
                 mock.patch.object(O.Reader, "read", read), mock.patch.object(O, "text_in_place", return_value=False), \
-                mock.patch.object(A, "TvLink", TV), mock.patch.object(A, "Translator", Translator), \
+                mock.patch.object(A, "TvLink", TV), mock.patch.object(A, "Translator", translator or Translator), \
                 mock.patch.object(A, "make_ocr_engine"), mock.patch.object(A, "_write_log"), \
                 mock.patch.object(A, "_log_hook", lambda s: None), mock.patch.object(A.paths, "LINES_DIR", Path(d)),                 mock.patch.object(A.paths, "VOICES", Path(d) / "voices"), mock.patch.object(A.paths, "CLIPS", Path(d) / "voices" / "clips"):
             try:
@@ -172,6 +196,39 @@ class BlockModeTest(unittest.TestCase):
         self.assertFalse(any(a in m["text"] and b in m["text"] for m in shown))
         self.assertEqual(shown[0]["fade_ms"], A.DEFAULTS["fade_ms"])  # the fade time goes to the TV
 
+    def test_two_row_line_read_split_stays_one_box(self):
+        """2026-12-02 (GTA VI, video): Jason's line, then Lucia's two-row line whose rows were measured as one subtitle on
+        some frames and two on others. The lower row opened a second box over the line's box, the upper row was
+        translated as a half sentence and Jason's translation stayed on the TV."""
+        jason = "Jason: I tried calling, um, he didn't answer."
+        r1, r2 = "Lucia: You don't think he took her and ditched us, did he? Shit.", "Fuck, what if he's ditched us?"
+        one, two = rows_reading((r1, 0.841), (r2, 0.885)), rows_reading((r1, 0.834), (r2, 0.885))
+        self.assertEqual((len(one.blocks_), len(two.blocks_)), (1, 2))
+        missed = rows_reading((r2, 0.885))
+        shown, _ = self.run_scenario([rows_reading((jason, 0.885))] * 4 + [one] * 2 + [two] * 2 + [missed] + [one] * 2
+                                     + [two, missed, one] + [reading()] * 120)
+        self.assertEqual({m["id"] for m in shown}, {shown[0]["id"]})  # one box all along
+        texts = [m["text"] for m in shown]
+        self.assertEqual(texts.count("TR:" + jason), 1)
+        lucia = [m for m in shown if m["text"] != "TR:" + jason]
+        self.assertEqual({m["text"] for m in lucia}, {"TR:" + r1 + " " + r2})  # never half of it
+        self.assertTrue(all(abs(m["box"][1] + m["box"][3] - 0.915) < 0.002 for m in lucia))
+        self.assertGreater(max(m["box"][3] for m in lucia), 0.07)  # the box covers both rows
+
+    def test_skipped_line_does_not_leave_the_old_one(self):
+        a, b = "We gotta get out of here.", "Hmm, okay then."
+
+        class Skip:
+            def __init__(self, *a, **k): pass
+            def warmup(self): pass
+            def save(self): pass
+            def translate(self, t): return ("-" if t == b else "TR:" + t), "fake"
+
+        shown, cleared = self.run_scenario([reading((a, 0.885))] * 5 + [reading((b, 0.885))] * 5 + [reading()] * 120,
+                                           translator=Skip)
+        self.assertEqual([m["text"] for m in shown], ["TR:" + a])
+        self.assertTrue(cleared and cleared[0]["id"] == shown[0]["id"])
+
     def test_replacing_line_same_box(self):
         a, b = "We gotta get out of here.", "Come on, let's go!"
         shown, _ = self.run_scenario([reading((a, 0.885))] * 5 + [reading((b, 0.885))] * 5 + [reading()] * 120)
@@ -205,6 +262,8 @@ class SpeakerColorTest(PackFixture, BlockModeTest):
     test_npc_line_own_box_and_shift = None
     test_replacing_line_same_box = None
     test_merged_near_threshold_is_split = None
+    test_two_row_line_read_split_stays_one_box = None
+    test_skipped_line_does_not_leave_the_old_one = None
 
     def test_colors(self):
         color = A.make_parts({**A.DEFAULTS, "game": "GTA 6"})[0].colors

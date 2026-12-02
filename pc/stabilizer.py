@@ -58,6 +58,7 @@ class Stabilizer:
     STABLE_MS = 250
     GARBLED_STABLE_MS = 700
     RETRY_MS = 1000
+    PIECE_MIN_CHARS = 10  # a shorter piece ("Yes.", "Go!") may well be a new line
 
     def __init__(self, lexicon: M.Lexicon, clock=time.monotonic):
         self.lexicon = lexicon
@@ -90,8 +91,15 @@ class Stabilizer:
         if M.similarity(a, b) >= 0.8:
             return True
         ka, kb = M.ocr_key(a), M.ocr_key(b)
+        if len(ka) >= len(kb):
+            return False
         # Partial read: a piece of the line was read (text fading / on a bright background)
-        return len(ka) < len(kb) and len(ka) >= 0.4 * len(kb) and M.coverage(a, b) >= 0.85
+        if len(ka) >= 0.4 * len(kb) and M.coverage(a, b) >= 0.85:
+            return True
+        # A piece cut out of the line, however short: one row of a two-row subtitle (OCR missed the other row for a
+        # frame) or a few of its words read while it fades into the next one. Translated on its own it flashed a
+        # half sentence on the TV and pushed the real line up as the dimmed "previous line".
+        return len(ka) >= self.PIECE_MIN_CHARS and M.piece_coverage(a, b) >= 0.85
 
     # -------------------------------------------------------- main entry
 

@@ -323,16 +323,32 @@ def split_into_blocks(rows_: list[OcrLine], step: float) -> list[Block]:
     edges ~0.044 of the frame apart); separate overlapping subtitles have a wider gap (~0.053): an NPC shouting, the
     next line. The top edge is used; the middle moves with descending letters. The gaps differ by less than the
     measurement varies from frame to frame, so a row that starts with a speaker name ("Stranger: Move!") always starts
-    a new subtitle: a wrapped row never does."""
+    a new subtitle: a wrapped row never does. The other way round, a row without tall letters ("money.") is measured
+    lower than it is, so a row that plainly continues the one above (it starts in lower case, or the row above stops
+    mid-sentence) stays with it up to WRAP_SLACK past the threshold."""
     if not rows_:
         return []
     groups = [[rows_[0]]]
     for prev, s in zip(rows_, rows_[1:]):
-        if step > 0 and (s.y - prev.y > step or M.split_speaker(s.txt)[0] is not None):
+        gap = s.y - prev.y
+        if step > 0 and (M.split_speaker(s.txt)[0] is not None
+                         or (gap > step and not (gap <= step + WRAP_SLACK and continues(prev.txt, s.txt)))):
             groups.append([s])
         else:
             groups[-1].append(s)
     return [Block(joined(g), bounding(g), len(g), g) for g in groups]
+
+
+# How far past block_step a row that continues the one above is still taken for its wrapped row: a row of only short
+# letters ("money.", "on us.") has its top edge ~0.007 lower than a row with capitals; a separate subtitle is ~0.053.
+WRAP_SLACK = 0.010
+
+
+def continues(upper: str, lower: str) -> bool:
+    """Does lower read as the wrapped rest of upper: it starts in lower case ("but at the end...", "money.") or upper
+    stops mid-sentence (no closing punctuation). A separate subtitle starts with a capital after a finished line."""
+    first = next((ch for ch in lower if ch.isalnum()), "")  # "442, subject is..." starts a line
+    return first.islower() or not M.ends_with_punct(upper)
 
 
 def filter_lines(lines_: list[OcrLine], layout: Layout | None = None) -> str:

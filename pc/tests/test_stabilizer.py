@@ -78,6 +78,23 @@ class StabilizerTest(unittest.TestCase):
         self.assertEqual(self.frame("JASON: Let's go, now.").kind, "send")
         self.assertEqual(self.frame("Let's go, now.").kind, "yok")
 
+    def test_piece_of_the_line_is_not_a_new_line(self):
+        """2026-12-02 (GTA VI): a frame where OCR missed one row of a two-row line, and a half-faded read mixing two
+        lines, were translated as new lines: the TV flashed a half sentence and dimmed the real line above it."""
+        self.assertEqual(self.frame("Lucia: You don't think he took her and ditched us, did he? Shit. "
+                                    "Fuck, what if he's ditched us?").kind, "send")
+        for piece in ["Fuck, what if he's ditched us?", "Huck, what if he's ditched us?",
+                      "Lucia: You don't think he took her and ditched us, did he? Shit."]:
+            self.assertEqual(self.frame(piece).kind, "yok", piece)
+        self.frame("", 900)
+        self.assertEqual(self.frame("Halifax: This is Benedict Halifax. I'm afraid I'm extremely busy with business "
+                                    "and such.", 100).kind, "send")
+        self.assertEqual(self.frame("Halifax: : ? This is Benedict Halifax.").kind, "yok")
+
+    def test_short_line_inside_the_last_one_is_new(self):
+        self.assertEqual(self.frame("Did you say yes to him?").kind, "send")
+        self.assertEqual(self.frame("Yes.").kind, "send")
+
     def test_correction(self):
         # The line went out with one word misread; when the right one comes repeatedly it is corrected once.
         kinds = [self.frame("Take the eedboat to the docks.", 150).kind for _ in range(3)]

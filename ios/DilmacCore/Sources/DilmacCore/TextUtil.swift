@@ -54,6 +54,15 @@ public enum TextUtil {
         return Double(matched) / Double(ka.unicodeScalars.count)
     }
 
+    /// Like coverage, but only runs of 4+ letters count: is short a piece cut out of long (one row of a wrapped
+    /// subtitle, a few words read during a fade), not a short text whose letters happen to be scattered in long.
+    public static func pieceCoverage(_ short: String, _ long: String) -> Double {
+        let ka = ocrKey(short), kl = ocrKey(long)
+        if ka.isEmpty { return 0 }
+        let matched = SequenceMatcher(ka, kl).matchingBlocks().filter { $0.size >= 4 }.reduce(0) { $0 + $1.size }
+        return Double(matched) / Double(ka.unicodeScalars.count)
+    }
+
     // MARK: words
 
     private static let wordRx = Rx(#"\p{L}+(?:'\p{L}+)*"#)

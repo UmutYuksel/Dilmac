@@ -45,10 +45,14 @@ packs.
   objective text, translated and shown apart. Without a layout, short rows stuck to the area's edge are dropped.
 - **Overlapping subtitles** (`ocr.split_into_blocks`, `subtitler.process_blocks`): some games stack a few subtitles
   (a passer-by shouting while someone talks). The wrapped rows of one subtitle sit closer together than separate
-  subtitles; the threshold is the glossary's `block_step`. Each subtitle is tracked, translated and shown in its own box.
+  subtitles; the threshold is the glossary's `block_step`. A row starting with a speaker name always starts a new
+  subtitle; a row that continues the one above (lower-case start, or the row above stops mid-sentence) stays with it a
+  little past the threshold, and rows already tracked as one line stay together. Each subtitle is tracked, translated
+  and shown in its own box.
 - **Stabilizer** (`stabilizer.py`): a clean line ending in punctuation is translated on its first frame. Half-faded
-  reads are not translated, different reads of the same line are not translated again, a growing line only sends its
-  new sentence, a better read corrects the translation once.
+  reads are not translated, different reads of the same line are not translated again, nor is a piece of it (one of
+  its rows missed for a frame), a growing line only sends its new sentence, a better read corrects the translation
+  once. A new line with nothing to show (skipped) takes the previous translation off the TV.
 
 ## Translating
 
