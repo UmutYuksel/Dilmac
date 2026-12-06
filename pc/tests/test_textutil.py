@@ -97,6 +97,37 @@ class SpeakerTest(unittest.TestCase):
                   "book: S'goin' on, man?", "Ow! Okay, okay: Ugh..."]:
             self.assertIsNone(M.split_speaker(t, self.KNOWN)[0], t)
 
+    def test_name_read_without_colon(self):
+        """The colored name's colon is often read as a mark or a glued letter, or lost."""
+        for t, want in [("Jason• Hey, no! Look at me.", ("Jason", "Hey, no! Look at me.")),
+                        ("Jas,on• Okay, thanks.", ("Jason", "Okay, thanks.")),
+                        ("Lucia; Yla, really?", ("Lucia", "Yla, really?")),
+                        ('Lucia"Ay, fine, okay.', ("Lucia", "Ay, fine, okay.")),
+                        ("Yago•. Agh, shit!", ("Yago", "Agh, shit!")),
+                        ("auson• Just, uh, don't.", ("Jason", "Just, uh, don't.")),
+                        ("Jasonf You ready?", ("Jason", "You ready?")),
+                        ("'Jasoni Relax... We just wanna see.", ("Jason", "Relax... We just wanna see.")),
+                        ("Jasom Hi there.", ("Jason", "Hi there.")),
+                        ("lucia Mm-hmm. That was a two-night.", ("Lucia", "Mm-hmm. That was a two-night.")),
+                        ("Jason Yeah, alright.", ("Jason", "Yeah, alright."))]:
+            self.assertEqual(M.split_speaker(t, self.KNOWN + ["Yago"]), want, t)
+
+    def test_name_without_colon_needs_a_sign(self):
+        known = self.KNOWN + ["Dunk", "Evelyn", "Linda", "Donnie", "Cal"]
+        for t in ["Lucia. Nice.", "Lucia, come on!", "Dunk! Let's go!", "Lucia? Are you okay?", "Done, I'll take it.",
+                  "Lucia Caminos is here.", "Even Brian's guy is full of shit.", "Kinda Hard to miss.",
+                  "Calm the fuck down.", "Jason's car is here.", "We need to talk."]:
+            self.assertIsNone(M.split_speaker(t, known)[0], t)
+        # Without a mark and a sentence start, only the caller (with the pack) can tell.
+        self.assertEqual(M.loose_speaker("Jason Charles is here.", known), ("Jason", "Charles is here.", False))
+        self.assertIsNone(M.split_speaker("Jason• Hey.")[0])  # no known names: nothing loose
+
+    def test_nickname_and_comma_before_colon(self):
+        self.assertEqual(M.split_speaker('Marta "Bebé": Bitch, shut up!', ["Marta"]), ("Marta", "Bitch, shut up!"))
+        self.assertEqual(M.split_speaker('Benicio "BB": Drive!'), ("Benicio", "Drive!"))
+        self.assertEqual(M.split_speaker("Halifåx,: I heard all that.", ["Halifax"]), ("Halifax", "I heard all that."))
+        self.assertIsNone(M.split_speaker('He said "stop": then left.')[0])
+
     def test_two_word_name(self):
         self.assertEqual(M.split_speaker("Cal Hampton: Hey."), ("Cal Hampton", "Hey."))
 

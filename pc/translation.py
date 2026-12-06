@@ -293,7 +293,9 @@ class Translator:
 
     def translate(self, text: str) -> tuple[str, str]:
         """(translation, source). A translation of '-' means the line was taken for junk."""
-        name, body = M.split_speaker(text, self.known_names())
+        known = self.known_names()
+        name, body = (self.pack_.split_name(text, known) if hasattr(self.pack_, "split_name")
+                      else M.split_speaker(text, known))
         shown = M.language_tag(name) or name  # "In Spanish: ..." -> "İspanyolca: ..."
         if shown != name:
             name = None  # a language, not a speaker: not a name to keep, not the "Speaker" of the prompt

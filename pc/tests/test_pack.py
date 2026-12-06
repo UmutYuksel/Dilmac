@@ -92,6 +92,30 @@ class TranslatorPackTest(unittest.TestCase):
         self.assertEqual(c.translate("Don't get cute with me.")[0], "Bana akıllılık etme.")
         self.assertIn("EN: Don't get cute.\nTR: Akıllılık etme.", reqs[0])
 
+    def test_name_read_without_colon_finds_the_pack_line(self):
+        """'Jasonf You ready?' / 'Jason Okay.': the colored name with its colon lost; the line is the pack's, at
+        once, with the name split off (not the slow engine with 'Jasonf' in the text)."""
+        reqs = []
+
+        class Fake(C.Translator):
+            def _local(self, prompt, n):
+                reqs.append(prompt)
+                return ["?"] * n
+
+        p = Pack("Grand Theft Auto VI", PACK_LINES, {"Meet me at the trailer.": "Lucia", "Okay.": "Jason"})
+        c = Fake({"engine": "local"}, None, log=lambda *_: None, cache_data=None, pack_=p)
+        self.assertEqual(c.translate("Luciaf Meet me at the trailer."), ("Lucia: Karavanda buluşalım.", "pack"))
+        self.assertEqual(c.translate("Jason• Don't get cute."), ("Jason: Akıllılık etme.", "pack"))
+        self.assertEqual(c.translate("Jason Okay."), ("Jason: Tamam.", "pack"))  # a pack line confirms the name
+        self.assertEqual(reqs, [])
+
+    def test_pool_line_with_misread_name(self):
+        """A pool line keyed with the misread name and the name copied into the Turkish: both lose it."""
+        p = Pack("x", {"auson• Just, uh, don't get sucked into Hurricane Mia.":
+                       "auson• Sadece, ıı, Hurricane Mia'nın içine kapılma."})
+        self.assertEqual(p.lookup("Just, uh, don't get sucked into Hurricane Mia."),
+                         "Sadece, ıı, Hurricane Mia'nın içine kapılma.")
+
 
 class ToolTest(unittest.TestCase):
     def test_pending_merge_and_skip_pack(self):

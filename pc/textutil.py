@@ -218,7 +218,10 @@ def ends_with_punct(text: str) -> bool:
 
 _NAME_WORD = r"[^\W\d_][^\W\d_'’.\-]*(?:['’.\-][^\W\d_]*)*"
 # OCR often loses the space after the colon or reads a dot / dash there ("Lucia:Neah", "Mia:-No more lies.").
-_SPEAKER = re.compile(r"^\s*(" + _NAME_WORD + r"(?:\s+" + _NAME_WORD + r"){0,2})\s*:\s*[.,;•«»\-–]*\s*(\S.*)$")
+# A nickname in quotes after the name ('Marta "Bebé": ...', 'Benicio "BB": ...') and a comma read before the colon
+# ('Halifax,: ...') are not part of the name.
+_SPEAKER = re.compile(r"^\s*(" + _NAME_WORD + r"(?:\s+" + _NAME_WORD + r"){0,2})(?:\s*\"[^\"]{1,20}\")?\s*,?\s*:"
+                      r"\s*[.,;•«»\-–]*\s*(\S.*)$")
 # ...and reads a bullet or quote before the name ("•Mia: Okay.", "'Tyrone: Later.").
 _LEAD_JUNK = re.compile(r"^[^\w(]{1,3}\s*")
 _CLOCK = re.compile(r"^\d{1,2}:\d{2}")
@@ -287,7 +290,8 @@ def split_speaker(text: str, known=(), _inner: bool = False) -> tuple[str | None
         return None, text
     m = _SPEAKER.match(text) or _SPEAKER.match(_LEAD_JUNK.sub("", text))
     if not m:
-        return None, text
+        loose = loose_speaker(text, known) if not _inner else None
+        return (loose[0], loose[1]) if loose and loose[2] else (None, text)
     name = m.group(1).strip()
     if len(name) > 24:
         return None, text
@@ -313,6 +317,59 @@ def split_speaker(text: str, known=(), _inner: bool = False) -> tuple[str | None
             return None, text
         name = merged or name
     return canonical_name(name, known), m.group(2).strip()
+
+
+# OCR often loses the colon after a colored name: "Jason• Hey.", "Lucia; Yeah, really?", "Jasonf You ready?",
+# "lucia Mm-hmm." A mark from this set read in its place stands for the colon.
+_COLON_MARKS = set("•·;\"«»:")
+# How a sentence after a speaker name starts; "Lucia Caminos ..." (a surname) is not one of them.
+_STARTERS = _NOT_NAME | {
+    "yeah", "yep", "yes", "no", "nah", "nope", "okay", "ok", "hey", "hi", "hello", "oh", "ah", "uh", "um", "mm",
+    "mm-hmm", "hmm", "huh", "ugh", "whoa", "wow", "yo", "wait", "shit", "fuck", "damn", "man", "dude", "bro", "babe",
+    "baby", "come", "c'mon", "let's", "let", "don't", "i'm", "it's", "you're", "that's", "what's", "we're", "i'll",
+    "i've", "can't", "alright", "sure", "please", "thanks", "thank", "well", "god", "jesus", "relax", "hold", "stay",
+    "stop", "go", "get", "see", "tell", "give", "take", "call", "nice", "good", "great", "cool", "right", "sorry",
+    "fine", "ay", "oye", "mira", "mami", "papi", "hermano",
+}
+
+
+def loose_speaker(text: str, known=()) -> tuple[str, str, bool] | None:
+    """A known character's name read without its colon: (name, rest, sure). sure: a mark stands for the colon
+    ('Jason• Hey.') or the rest starts like a sentence ('Jasonf You ready?'); otherwise ('Jason Okay-ish words') the
+    caller decides (the rest is a pack line). A name followed by a comma, dot or ! is someone being addressed
+    ('Dunk! Let's go!', 'Lucia, come on.') and is never taken."""
+    if not known:
+        return None
+    t = _LEAD_JUNK.sub("", normalize_text(text))
+    m = re.match(r"^(\S+?)([•·;\"«»]+)([^\s•·;\"«».,'’].*)$", t)  # 'Lucia"Ay, fine' (no space)
+    if m is None:
+        m = re.match(r"^(\S+)\s+(\S.*)$", t)
+        if m is None:
+            return None
+        tok, rest = m.group(1), m.group(2)
+        core = re.sub(r"[^\w']+$", "", tok)
+        marks = tok[len(core):]
+    else:
+        core, marks, rest = m.group(1), m.group(2), m.group(3)
+    core = core.strip(".,'")
+    if len(core) < 3 or len(core) > 14 or not core[0].isalpha() or core.casefold().endswith("'s"):
+        return None
+    if not re.match(r"[\"'(¿¡]?[A-Z¿¡]", rest):  # the spoken line starts a sentence
+        return None
+    name = canonical_name(core, known)
+    if name not in known or " " in name:
+        return None
+    if any(c in _COLON_MARKS for c in marks) or marks in {".'", ".’", ".•"}:
+        return name, rest.strip(), True
+    if marks:  # "Lucia. Nice.", "Dunk! Let's go!", "Done, I'll take it."
+        return None
+    # Without a mark only the name itself, lower case or with a letter glued on / misread at the end ("Jasonf",
+    # "Jasom", "lucia"): a word that merely looks like a name ("Even" ~ Evelyn, "Kinda" ~ Linda) is not taken.
+    kc, kn = _name_key(core), _name_key(name)
+    if not kc.startswith(kn[:-1]) or len(kc) > len(kn) + 1:
+        return None
+    first = re.sub(r"[^\w'\-]+$", "", rest.lstrip("\"'(¿¡").split()[0]).casefold()
+    return name, rest.strip(), first in _STARTERS
 
 
 _ROLE_WORDS = {

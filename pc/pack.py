@@ -59,6 +59,19 @@ def _punctuation(source: str, tr: str) -> str:
     return tr.rstrip(".!?…") + last.group(0) if not tr.endswith(last.group(0)) else tr
 
 
+_READ_NAME = re.compile(r"^\S*[•·;:\"]\S*\s+(?=\S)")
+
+
+def _without_read_name(en: str, tr: str) -> tuple[str, str]:
+    """A pool line whose speaker name was read with a mark for its colon and copied into the translation
+    ("auson• Just, uh..." -> "auson• Sadece, ıı..."): the name is cut from both, so the line is found (and shown)
+    without the misread name."""
+    m = _READ_NAME.match(en)
+    if m and tr.startswith(m.group(0).rstrip()) and len(en) > m.end():
+        return en[m.end():], tr[len(m.group(0).rstrip()):].lstrip()
+    return en, tr
+
+
 # ---------------------------------------------------------------- hashed packs
 
 HASHED = "hashed-v1"
@@ -110,7 +123,7 @@ def to_hashed(data: dict) -> dict:
     h, o, m, s = {}, {}, {}, {}
     speakers = {M.text_key(en): who for en, who in (data.get("speakers") or {}).items()}
     for en, tr in (data.get("lines") or {}).items():
-        en, tr = M.normalize_text(en), (tr or "").strip()
+        en, tr = _without_read_name(M.normalize_text(en), (tr or "").strip())
         k = M.text_key(en)
         if not k or not tr:
             continue
@@ -153,6 +166,7 @@ class Pack:
         """speakers: {"English line.": "Lucia"}; the line may be in this file or in a file added earlier."""
         for en, tr in lines_.items():
             en, tr = M.normalize_text(en), (tr or "").strip()
+            en, tr = _without_read_name(en, tr)
             k = M.text_key(en)
             if not k or not tr or k in self.full_:
                 continue  # the file that comes first (the user's) wins
@@ -279,13 +293,21 @@ class Pack:
             self._characters = (len(self.speakers), names)
         return self._characters[1]
 
+    def split_name(self, text: str, known=()) -> tuple[str | None, str]:
+        """M.split_speaker, and a character name read without its colon whose rest is a pack line ("Jason Okay,
+        thanks." with "Okay, thanks." in the pack): the pack's line confirms the name."""
+        name, body = M.split_speaker(text, known)
+        if name is None and (loose := M.loose_speaker(text, known)) is not None and self.lookup(loose[1]):
+            return loose[0], loose[1]
+        return name, body
+
     def speaker_by_sentence(self, text: str, known=()) -> str | None:
         """speaker(); if the whole line is not in the pack (the game showed two sentences in one subtitle, the pack has them
         separately) it is looked up sentence by sentence, the first known speaker. A speaker name the game shows
         ("JASON: ...", "Jåson: ...") is the label when it is a character the pack knows or the pack has no label; a role
         ("Staff Member") becomes "pedestrian"."""
         chars = [*self.characters(), *known]
-        name, body = M.split_speaker(text, chars)
+        name, body = self.split_name(text, chars)
         if name and M.language_tag(name):
             name = None
         speaker = self.speaker(text)
