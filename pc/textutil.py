@@ -290,8 +290,15 @@ def split_speaker(text: str, known=(), _inner: bool = False) -> tuple[str | None
         return None, text
     m = _SPEAKER.match(text) or _SPEAKER.match(_LEAD_JUNK.sub("", text))
     if not m:
-        loose = loose_speaker(text, known) if not _inner else None
-        return (loose[0], loose[1]) if loose and loose[2] else (None, text)
+        if _inner:
+            return None, text
+        loose = loose_speaker(text, known)
+        if loose and loose[2]:
+            return loose[0], loose[1]
+        role = role_speaker(text)
+        if role:
+            return role
+        return unread_name(text, known) or (None, text)
     name = m.group(1).strip()
     if len(name) > 24:
         return None, text
@@ -303,8 +310,9 @@ def split_speaker(text: str, known=(), _inner: bool = False) -> tuple[str | None
             return canonical_name(f"{strip_marks(name).rstrip('.')}. {inner}", known), body
         return None, text
     if not name[0].isupper():  # "lucia: Gary." only for a known character
-        return (canonical_name(name, known), m.group(2).strip()) if canonical_name(name, known) in known \
-            else (None, text)
+        if canonical_name(name, known) in known or language_tag(name):  # "in Spanish: ..." stays a language
+            return canonical_name(name, known), m.group(2).strip()
+        return unread_name(text, known) or (None, text)  # "ian: Yöü know...": a name OCR lost, not part of the line
     if not language_tag(name):
         ws = name.split()
         merged = None
@@ -321,7 +329,7 @@ def split_speaker(text: str, known=(), _inner: bool = False) -> tuple[str | None
 
 # OCR often loses the colon after a colored name: "Jason• Hey.", "Lucia; Yeah, really?", "Jasonf You ready?",
 # "lucia Mm-hmm." A mark from this set read in its place stands for the colon.
-_COLON_MARKS = set("•·;\"«»:")
+_COLON_MARKS = set("•·;\"«»:-(")
 # How a sentence after a speaker name starts; "Lucia Caminos ..." (a surname) is not one of them.
 _STARTERS = _NOT_NAME | {
     "yeah", "yep", "yes", "no", "nah", "nope", "okay", "ok", "hey", "hi", "hello", "oh", "ah", "uh", "um", "mm",
@@ -341,9 +349,19 @@ def loose_speaker(text: str, known=()) -> tuple[str, str, bool] | None:
     if not known:
         return None
     t = _LEAD_JUNK.sub("", normalize_text(text))
-    m = re.match(r"^(\S+?)([•·;\"«»]+)([^\s•·;\"«».,'’].*)$", t)  # 'Lucia"Ay, fine' (no space)
+    if any(" " in k for k in known):  # "Teagan Wrights That's gonna hurt.": a two-word name first
+        two = _loose_at(t, 1, known)
+        if two is not None:
+            return two
+    return _loose_at(t, 0, known)
+
+
+def _loose_at(t: str, spaces: int, known) -> tuple[str, str, bool] | None:
+    """loose_speaker for a name of spaces + 1 words."""
+    lead = r"(?:\S+\s+){%d}" % spaces
+    m = re.match(r"^(" + lead + r"\S+?)([•·;\"«»]+)([^\s•·;\"«».,'’].*)$", t)  # 'Lucia"Ay, fine' (no space)
     if m is None:
-        m = re.match(r"^(\S+)\s+(\S.*)$", t)
+        m = re.match(r"^(" + lead + r"\S+)\s+(\S.*)$", t)
         if m is None:
             return None
         tok, rest = m.group(1), m.group(2)
@@ -352,12 +370,12 @@ def loose_speaker(text: str, known=()) -> tuple[str, str, bool] | None:
     else:
         core, marks, rest = m.group(1), m.group(2), m.group(3)
     core = core.strip(".,'")
-    if len(core) < 3 or len(core) > 14 or not core[0].isalpha() or core.casefold().endswith("'s"):
+    if len(core) < 3 or len(core) > 14 + 10 * spaces or not core[0].isalpha() or core.casefold().endswith("'s"):
         return None
     if not re.match(r"[\"'(¿¡]?[A-Z¿¡]", rest):  # the spoken line starts a sentence
         return None
     name = canonical_name(core, known)
-    if name not in known or " " in name:
+    if name not in known or name.count(" ") != spaces:
         return None
     if any(c in _COLON_MARKS for c in marks) or marks in {".'", ".’", ".•"}:
         return name, rest.strip(), True
@@ -396,6 +414,80 @@ def speaker_label(name: str) -> str:
     if ws and all(_role_word(w, _ROLE_WORDS | _POLICE_WORDS) for w in ws):
         return "police" if any(_role_word(w, _POLICE_WORDS) for w in ws) else "pedestrian"
     return name
+
+
+# Role names GTA VI shows before a passer-by's line. Narrower than _ROLE_WORDS: "Old man. Get up." is a line.
+_SHOWN_ROLES = ["Local", "Locals", "Stranger", "Staff Member", "Security Guard", "Bystander", "Clerk", "Bouncer"]
+
+
+def _shown_role(words: list[str]) -> str | None:
+    """'Locali' -> 'Local', 'St,aft Menober' -> 'Staff Member'; None if the words are not a shown role."""
+    plain = [re.sub(r"[^a-z]", "", strip_marks(w).casefold()) for w in words]
+    best, best_score = None, 0.0
+    for role in _SHOWN_ROLES:
+        parts = role.casefold().split()
+        if len(parts) != len(plain):
+            continue
+        scores = [1.0 if p == r else difflib.SequenceMatcher(None, p, r, autojunk=False).ratio() if len(p) >= 4 else 0.0
+                  for p, r in zip(plain, parts)]
+        if min(scores) >= 0.75 and sum(scores) > best_score:
+            best, best_score = role, sum(scores)
+    return best
+
+
+def role_speaker(text: str) -> tuple[str, str] | None:
+    """A passer-by's role read without its colon: ('Local', 'Hey, where you going?') for "Locali Hey, where you
+    going?", "Locals. You..." or "Ståff Member• That's right.". A mark in place of the colon, or a glued letter / a
+    sentence start after it; '!' or ',' after it is someone calling out ("Stranger! Help!")."""
+    t = _LEAD_JUNK.sub("", normalize_text(text))
+    for spaces in (1, 0):
+        m = re.match(r"^((?:\S+\s+){%d}\S+)\s+([\"'(¿¡]?[A-Z].*)$" % spaces, t)
+        if m is None:
+            continue
+        tok, rest = m.group(1), m.group(2)
+        core = re.sub(r"[^\w']+$", "", tok)
+        marks = tok[len(core):]
+        role = _shown_role(core.split())
+        if role is None or len(core) > 20:
+            continue
+        if any(c in ",!?" for c in marks):
+            return None
+        glued = re.sub(r"[^a-z]", "", core.casefold()) != role.casefold().replace(" ", "")
+        first = re.sub(r"[^\w'\-]+$", "", rest.lstrip("\"'(¿¡").split()[0]).casefold()
+        if marks or glued or first in _STARTERS:
+            return role, rest.strip()
+        return None
+    return None
+
+
+_UNREAD = re.compile(r"^(.{1,18}):\s*([\"'(¿¡]?[A-Z¿¡].*)$")
+
+
+def unread_name(text: str, known=()) -> tuple[str | None, str] | None:
+    """A speaker name OCR misread before its colon ("Xas•.n: Like strength...", "1.1 Inia: Ehr...", "4 Jason: Not
+    gonna..."): (the known character it was read from or None, the line). The junk is not part of the line. None if
+    what is before the colon reads as a sentence ("Ow! Okay, okay: Ugh...", "Here's the thing: ...") or the line after
+    it does not start a sentence."""
+    t = normalize_text(text)
+    if _CLOCK.match(t):
+        return None
+    m = _UNREAD.match(t)
+    if m is None:
+        return None
+    prefix, rest = m.group(1), m.group(2).strip()
+    words = [re.sub(r"[^a-z']", "", strip_marks(w).casefold()) for w in prefix.split()]
+    words = [w for w in words if w.strip("'")]
+    if len(words) > 3 or any(len(w) >= 2 and (w in _NOT_NAME or w in _STARTERS) for w in words) or len(rest) < 2:
+        return None
+    # "4 Jason", "1 Harvey Fletcher", "4Åarvey Fletcher", "•••Mar,ta", 'Matta "Bebé': letters only, one or two words.
+    plain = [re.sub(r"[^\w'’.\-]|[\d_]", "", w) for w in re.sub(r"\"[^\"]*\"?|'[^']*'?$", " ", prefix).split()]
+    plain = [w.strip(".'’-") for w in plain if len(w.strip(".'’-")) >= 2]
+    for n in (2, 1):
+        for i in range(len(plain) - n + 1):
+            name = canonical_name(" ".join(plain[i:i + n]), known)
+            if name in known:
+                return name, rest
+    return None, rest
 
 
 _ABBREV = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|Lt|Sgt|Capt|Det|Off)\.$", re.IGNORECASE)

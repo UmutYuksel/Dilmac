@@ -122,6 +122,54 @@ class SpeakerTest(unittest.TestCase):
         self.assertEqual(M.loose_speaker("Jason Charles is here.", known), ("Jason", "Charles is here.", False))
         self.assertIsNone(M.split_speaker("Jason• Hey.")[0])  # no known names: nothing loose
 
+    def test_two_word_name_and_more_marks(self):
+        """From the GTA VI pool: a two-word name with a glued letter, a dash or a paren read for the colon."""
+        known = self.KNOWN + ["Harvey", "Harvey Fletcher", "Teagan Wright", "Hollow Earther"]
+        for t, want in [("Teagan Wrights That's gonna hurt in the mornin'.",
+                         ("Teagan Wright", "That's gonna hurt in the mornin'.")),
+                        ("Harvey- That thing's a beast.", ("Harvey", "That thing's a beast.")),
+                        ("Hollow Earther( That's your future.", ("Hollow Earther", "That's your future."))]:
+            self.assertEqual(M.split_speaker(t, known), want, t)
+        self.assertEqual(M.split_speaker("Harvey Fletcher: Shut up!", known), ("Harvey Fletcher", "Shut up!"))
+
+    def test_role_read_without_colon(self):
+        for t, want in [("Locali Hey, where you going?", ("Local", "Hey, where you going?")),
+                        ("Localk We're stuck!", ("Local", "We're stuck!")),
+                        ("Locals. You fuckin' pussy!", ("Locals", "You fuckin' pussy!")),
+                        ("Local I said, it's not our problem.", ("Local", "I said, it's not our problem.")),
+                        ("Ståff Member• That's right.", ("Staff Member", "That's right.")),
+                        ("Staff Member. Yeah, sure.", ("Staff Member", "Yeah, sure.")),
+                        ("St,aft Menober: Do you need something?", ("Staff Member", "Do you need something?")),
+                        ("Stranger. Wait!", ("Stranger", "Wait!"))]:
+            self.assertEqual(M.split_speaker(t, self.KNOWN), want, t)
+        self.assertEqual(M.speaker_label("Locals"), "pedestrian")
+        for t in ["Old man. Get up.", "Stranger! Help me!", "Locals hate tourists.", "Stranger Danger is real.",
+                  "Local, come here."]:
+            self.assertEqual(M.split_speaker(t, self.KNOWN), (None, t), t)
+
+    def test_unreadable_name_is_dropped(self):
+        """A name OCR could not read is junk before the line: the line is translated without it."""
+        for t, body in [("Xas•.n: Like strength and conditioning,", "Like strength and conditioning,"),
+                        ("1.1 Inia: Ehr occupational hazard.", "Ehr occupational hazard."),
+                        ("ian: Yöü know, stop it.", "Yöü know, stop it."),
+                        ("a: ian: Help him, he'll help you.", "Help him, he'll help you."),
+                        ("I-larvt•»,': We got vehicles.", "We got vehicles."),
+                        (".011?.11: Rather you than me, brother.", "Rather you than me, brother."),
+                        ("1 1-1 : I : It's been like two seconds.", "It's been like two seconds.")]:
+            self.assertEqual(M.split_speaker(t, self.KNOWN), (None, body), t)
+        # A known name behind the junk is kept.
+        known = self.KNOWN + ["Marta", "Harvey Fletcher"]
+        for t, want in [("4 Jason: Not gonna fucking happen!", ("Jason", "Not gonna fucking happen!")),
+                        ("1 Harvey Fletcher: Shut up!", ("Harvey Fletcher", "Shut up!")),
+                        ("4Åarvey Fletcher: 'Bout to rock!", ("Harvey Fletcher", "'Bout to rock!")),
+                        ("•••••••Mar,ta: As long as you got the money.", ("Marta", "As long as you got the money.")),
+                        ('Matta "Bebé\': You whooping me?', ("Marta", "You whooping me?"))]:
+            self.assertEqual(M.split_speaker(t, known), want, t)
+        self.assertEqual(M.split_speaker("in Spanish: Like you said."), ("in Spanish", "Like you said."))
+        for t in ["Ow! Okay, okay: Ugh...", "Here's the thing: We go.", "Listen to me, this is it: we go now.",
+                  "12:30 At the docks.", "I wanna see what:s going on."]:
+            self.assertEqual(M.split_speaker(t, self.KNOWN), (None, t), t)
+
     def test_nickname_and_comma_before_colon(self):
         self.assertEqual(M.split_speaker('Marta "Bebé": Bitch, shut up!', ["Marta"]), ("Marta", "Bitch, shut up!"))
         self.assertEqual(M.split_speaker('Benicio "BB": Drive!'), ("Benicio", "Drive!"))
