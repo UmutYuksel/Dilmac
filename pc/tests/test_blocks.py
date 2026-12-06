@@ -74,6 +74,65 @@ class SplitBlocksTest(unittest.TestCase):
     def test_no_split_without_threshold(self):
         self.assertEqual(len(O.split_into_blocks([row_("A.", 0.78), row_("B.", 0.833)], 0.0)), 1)
 
+
+WHITE, PINK, GOLD = (0.0, 1.0, -1.0), (40.0, -25.0, -15.0), (20.0, 5.0, -25.0)
+
+
+def tinted(parts, y=0.85):
+    """A row whose words carry tints: parts = [(text, tint), ...], every word of a part gets its tint."""
+    words = [(w, t) for text, t in parts for w in text.split()]
+    return O.OcrLine(" ".join(w for w, _ in words), 0.3, y, 0.4, 0.030, words)
+
+
+class ColoredNameTest(unittest.TestCase):
+    """GTA VI writes the speaker's name in color, the line in white: the colors tell a speaker from someone called."""
+
+    def test_colored_name_is_the_speaker(self):
+        self.assertEqual(O.mark_speakers(tinted([("Lucia.", PINK), ("Nah, it's that Cuban bitch.", WHITE)])).txt,
+                         "Lucia: Nah, it's that Cuban bitch.")
+        self.assertEqual(O.mark_speakers(tinted([("Jasont", PINK), ("We can trust him, right?", WHITE)])).txt,
+                         "Jasont: We can trust him, right?")
+
+    def test_white_name_is_someone_called(self):
+        for parts in ([("Lucia. Come on, we gotta go.", WHITE)],
+                      [("Lucia.", PINK), ("come on, we gotta go.", WHITE)],  # no sentence after it
+                      [("Okay.", PINK), ("We go now, alright?", WHITE)],     # not a name
+                      [("Nah, it's", WHITE), ("Lucia.", PINK), ("Get in.", WHITE)]):  # not at a sentence start
+            row = tinted(parts)
+            self.assertEqual(O.mark_speakers(row).txt, row.txt, parts)
+
+    def test_tinted_background_is_not_a_name(self):
+        row = tinted([("Lucia. Nah,", PINK), ("it's", WHITE), ("that bitch.", PINK)])
+        self.assertEqual(O.mark_speakers(row).txt, row.txt)
+        row = O.OcrLine("Lucia. Nah, it's that.", 0.3, 0.85, 0.4, 0.03)  # no tints (white preparation, old reads)
+        self.assertIs(O.mark_speakers(row), row)
+
+    def test_second_speaker_in_mid_row(self):
+        """From the pool: "Ay! What you doing over there? Harvey Fletcher. Man, you suck!" was one row."""
+        row = O.mark_speakers(tinted([("Ay! What you doing over there?", WHITE), ("Harvey Fletcher.", GOLD),
+                                      ("Man, you suck!", WHITE)]))
+        self.assertEqual(O.joined([row]), "Ay! What you doing over there? Harvey Fletcher: Man, you suck!")
+        b = O.split_into_blocks([row], 0.049)
+        self.assertEqual([x.txt for x in b], ["Ay! What you doing over there?", "Harvey Fletcher: Man, you suck!"])
+        self.assertLess(b[0].bbox[0], b[1].bbox[0])
+        self.assertAlmostEqual(b[0].bbox[2] + b[1].bbox[2], 0.4)
+
+    def test_classify_marks_speech_only(self):
+        layout = O.Layout(objective_y=0.9)
+        split = O.classify([tinted([("Lucia.", PINK), ("Nah, it's that.", WHITE)], 0.80),
+                            tinted([("Go to", WHITE), ("Dr.", PINK), ("Bill's Place.", WHITE)], 0.95)], layout)
+        self.assertEqual(O.joined(split.speech), "Lucia: Nah, it's that.")
+        self.assertEqual(O.joined(split.objective), "Go to Dr. Bill's Place.")
+
+    def test_word_tint(self):
+        img = Image.new("RGB", (60, 20), (30, 30, 30))
+        img.paste((250, 250, 250), (5, 5, 25, 15))
+        img.paste((255, 150, 210), (35, 5, 55, 15))
+        white, pink = O.word_tint(img, (0, 0, 30, 20)), O.word_tint(img, (30, 0, 60, 20))
+        self.assertLess(max(abs(c) for c in white), 1)
+        self.assertGreater(O._tint_gap(white, pink), O.TINT_MIN)
+        self.assertIsNone(O.word_tint(img, (0, 0, 2, 2)))
+
     def test_glossary_setting_and_disable(self):
         glossary, _ = A.make_parts({**A.DEFAULTS, "game": "GTA 6"})
         cfg = {**A.DEFAULTS, "region": {"left": 0.1, "top": 0.7, "width": 0.8, "height": 0.3}}

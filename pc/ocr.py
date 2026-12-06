@@ -32,6 +32,9 @@ class OcrLine:
     y: float
     w: float
     h: float
+    # The words with their tint (word_tint) when the color picture was given: GTA VI writes the speaker's name in a
+    # color, the line in white. Empty otherwise.
+    words: list = field(default_factory=list)
 
 
 Box = tuple  # (x, y, w, h): as a share of the game picture
@@ -58,7 +61,8 @@ class Layout:
 
     def to_frame(self, s: OcrLine) -> OcrLine:
         """Line box relative to the region -> relative to the picture."""
-        return OcrLine(s.txt, self.left + s.x * self.gen, self.top + s.y * self.height, s.w * self.gen, s.h * self.height)
+        return OcrLine(s.txt, self.left + s.x * self.gen, self.top + s.y * self.height, s.w * self.gen,
+                       s.h * self.height, s.words)
 
     def to_region(self, k: Box) -> Box:
         x, y, w, h = k
@@ -205,7 +209,29 @@ def ocr_engine():
     return OcrEngine.try_create_from_language(Language("en-US"))
 
 
-async def ocr_lines(engine, img: Image.Image) -> list[OcrLine]:
+def word_tint(color_img, box: tuple[int, int, int, int]) -> tuple[float, float, float] | None:
+    """How far the word's letters are from gray: the mean color of the brightest fifth of the box's pixels (the text is
+    the brightest thing in it) minus its gray level. White letters ~(0, 0, 0); a colored name points somewhere. None if
+    the box is too small to tell."""
+    import numpy as np
+
+    x0, y0, x1, y1 = box
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(color_img.width, x1), min(color_img.height, y1)
+    if x1 - x0 < 3 or y1 - y0 < 3:
+        return None
+    a = np.asarray(color_img.crop((x0, y0, x1, y1)).convert("RGB"), dtype=np.float32).reshape(-1, 3)
+    bright = a.max(axis=1)
+    top = a[bright >= np.percentile(bright, 80)]
+    if len(top) < 6:
+        return None
+    mean = top.mean(axis=0)
+    return tuple(float(c) for c in mean - mean.mean())
+
+
+async def ocr_lines(engine, img: Image.Image, color_img: Image.Image | None = None) -> list[OcrLine]:
+    """OCR rows of the prepared picture img. color_img: the same region before preparation (any size), to measure each
+    word's tint (OcrLine.words)."""
     from winrt.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
     from winrt.windows.storage.streams import DataWriter
 
@@ -226,7 +252,16 @@ async def ocr_lines(engine, img: Image.Image) -> list[OcrLine]:
         y0 = min(r.y for r in rects)
         x1 = max(r.x + r.width for r in rects)
         y1 = max(r.y + r.height for r in rects)
-        out.append(OcrLine(line.text, x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h))
+        words = []
+        if color_img is not None:
+            kx, ky = color_img.width / w, color_img.height / h
+            try:
+                words = [(wd.text, word_tint(color_img, (int(r.x * kx), int(r.y * ky), int((r.x + r.width) * kx) + 1,
+                                                         int((r.y + r.height) * ky) + 1)))
+                         for wd, r in zip(line.words, rects)]
+            except Exception:  # never lose the read over the tint
+                words = []
+        out.append(OcrLine(line.text, x0 / w, y0 / h, (x1 - x0) / w, (y1 - y0) / h, words))
     return out
 
 
@@ -242,7 +277,68 @@ ASPECT = 16 / 9  # aspect ratio of the game picture: to compare horizontal and v
 def _merge(pieces: list[OcrLine]) -> OcrLine:
     x0, y0 = min(p.x for p in pieces), min(p.y for p in pieces)
     x1, y1 = max(p.x + p.w for p in pieces), max(p.y + p.h for p in pieces)
-    return OcrLine(" ".join(p.txt.strip() for p in pieces), x0, y0, x1 - x0, y1 - y0)
+    words = [wd for p in pieces for wd in p.words] if all(p.words for p in pieces) else []
+    return OcrLine(" ".join(p.txt.strip() for p in pieces), x0, y0, x1 - x0, y1 - y0, words)
+
+
+# A speaker's name in the middle of a row ("...over there? Harvey Fletcher. Man, you suck!"): split_into_blocks cuts the
+# row here into two subtitles. joined() turns it into a space.
+SPEAKER_BREAK = "⁣"
+# How far (in RGB levels) a word's tint must be from the row's own to count as colored. Measured on a phone video of
+# the TV: the name "Halifax:" ~27 from the line, the line's words ~7 from each other; the PS5's own picture differs more.
+TINT_MIN = 15.0
+
+
+def _tint_gap(a, b) -> float:
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+def mark_speakers(row: OcrLine) -> OcrLine:
+    """A colored run of 1-3 words at the start of the row, or after a finished sentence, followed by a sentence in the
+    line's color, is a speaker's name: it is written as "Name: ..." whatever OCR read in place of the colon ("Lucia.
+    Nah, ...", "Jasont We can..."), and a name in mid-row starts a new subtitle there (SPEAKER_BREAK). A white name
+    ("Lucia. Come on.") is someone being called: left as it is. Rows without tints are returned unchanged."""
+    words = row.words
+    tints = [t for _, t in words if t is not None]
+    if len(words) < 2 or len(tints) < 3:
+        return row
+    ref = tuple(sorted(c)[len(c) // 2] for c in zip(*tints))  # the row's own color: most words are the line
+    colored = [t is not None and _tint_gap(t, ref) >= TINT_MIN for _, t in words]
+    if sum(colored) * 2 > len(words):
+        return row  # most of the row is "colored": a tinted background, not a name
+    out: list[str] = []
+    i, changed = 0, False
+    while i < len(words):
+        text_ = words[i][0]
+        sentence_start = i == 0 or M.ends_with_punct(words[i - 1][0])
+        if colored[i] and sentence_start:
+            j = i
+            while j < len(words) and colored[j] and j - i < 3:
+                j += 1
+            name = _name_of([w for w, _ in words[i:j]])
+            if name and j < len(words) and not colored[j] and re.match(r"[\"'(¿¡]?[A-Z]", words[j][0]):
+                if i > 0:
+                    out.append(SPEAKER_BREAK)
+                out.append(name + ":")
+                i, changed = j, True
+                continue
+        out.append(text_)
+        i += 1
+    if not changed:
+        return row
+    return OcrLine(" ".join(out).replace(" " + SPEAKER_BREAK + " ", SPEAKER_BREAK), row.x, row.y, row.w, row.h, words)
+
+
+def _name_of(ws: list[str]) -> str | None:
+    """'Lucia.' -> 'Lucia', 'Harvey Fletcher•' -> 'Harvey Fletcher'; None if the words read as a sentence."""
+    ws = [re.sub(r"^[^\w]+|[^\w]+$", "", w) for w in ws]
+    if not ws or not all(ws) or not ws[0][:1].isalpha():
+        return None
+    for w in ws:
+        k = M.strip_marks(w).casefold()
+        if k in M._NOT_NAME or k in M._STARTERS or k.endswith(("'s", "’s")):
+            return None
+    return " ".join(ws)
 
 
 def row_groups(lines_: list[OcrLine]) -> list[list[OcrLine]]:
@@ -302,12 +398,32 @@ def classify(lines_: list[OcrLine], layout: Layout) -> LineSplit:
             if bw < 0.35 and not (0.2 <= bx + bw / 2 <= 0.8):
                 a.dropped.append(g)  # short line stuck to the edge: button hint, corner notification
                 continue
-        (a.objective if layout.objective_y > 0 and g.y >= layout.objective_y else a.speech).append(g)
+        if layout.objective_y > 0 and g.y >= layout.objective_y:
+            a.objective.append(g)
+        else:
+            a.speech.append(mark_speakers(g))
     return a
 
 
 def joined(lines_: list[OcrLine]) -> str:
-    return re.sub(r"\s+", " ", " ".join(s.txt for s in lines_)).strip()
+    return re.sub(r"\s+", " ", " ".join(s.txt.replace(SPEAKER_BREAK, " ") for s in lines_)).strip()
+
+
+def split_at_speakers(rows_: list[OcrLine]) -> list[OcrLine]:
+    """A row with a speaker's name in the middle (mark_speakers) becomes two rows at the same height, each with its share
+    of the row's width."""
+    out: list[OcrLine] = []
+    for s in rows_:
+        if SPEAKER_BREAK not in s.txt:
+            out.append(s)
+            continue
+        parts = [p.strip() for p in s.txt.split(SPEAKER_BREAK) if p.strip()]
+        total, x = sum(len(p) for p in parts) or 1, s.x
+        for p in parts:
+            w = s.w * len(p) / total
+            out.append(OcrLine(p, x, s.y, w, s.h))
+            x += w
+    return out
 
 
 def bounding(lines_: list[OcrLine]) -> Box | None:
@@ -326,6 +442,7 @@ def split_into_blocks(rows_: list[OcrLine], step: float) -> list[Block]:
     a new subtitle: a wrapped row never does. The other way round, a row without tall letters ("money.") is measured
     lower than it is, so a row that plainly continues the one above (it starts in lower case, or the row above stops
     mid-sentence) stays with it up to WRAP_SLACK past the threshold."""
+    rows_ = split_at_speakers(rows_)
     if not rows_:
         return []
     groups = [[rows_[0]]]
@@ -373,7 +490,7 @@ class Reader:
 
     async def _read(self, img, prep: str, frame_height: int, timings: dict) -> tuple[LineSplit, list[OcrLine]]:
         t0 = time.perf_counter()
-        lines_ = await ocr_lines(self.engine, self.prepare(img, prep, frame_height))
+        lines_ = await ocr_lines(self.engine, self.prepare(img, prep, frame_height), color_img=img)
         timings[prep] = round((time.perf_counter() - t0) * 1000)
         return classify(lines_, self.layout), lines_
 
