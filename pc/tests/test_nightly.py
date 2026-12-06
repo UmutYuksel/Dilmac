@@ -62,5 +62,79 @@ class QuietRunTest(unittest.TestCase):
             self.assertEqual(log.call_count, 3)  # started, finished, the voice pool
 
 
+class HungModelTest(unittest.TestCase):
+    """2026-12-02: Ollama listed its model but one request hung for four days; every line fell back to Google (not
+    kept), Windows stopped each run after 4 hours, and a run that saved only at its end lost all of it."""
+
+    LINES = [{"id": i, "game": "some unknown game", "en": f"Line number {i} is a real sentence."} for i in range(1, 11)]
+
+    def run_with(self, answer, wait=(True, True, False), save_every=N.SAVE_EVERY_S):
+        import tempfile
+
+        import paths
+
+        calls, published, marked, logs = [], [], [], []
+
+        def translate(_self, en):
+            calls.append(en)
+            return answer(len(calls))
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(paths, "SERVER_PACKS", Path(d)), \
+                mock.patch.object(N.S, "sync_packs", return_value={}), \
+                mock.patch.object(N.S, "admin_lines", return_value=self.LINES), \
+                mock.patch.object(N.S, "publish_pack", lambda cfg, pid, data, **kw:
+                                  published.append(dict(data["lines"])) or {"version": len(published)}), \
+                mock.patch.object(N.S, "admin_set_state", lambda cfg, ids, state: marked.append((list(ids), state))), \
+                mock.patch.object(N, "_wait_engine", side_effect=list(wait)) as w, \
+                mock.patch.object(N, "SAVE_EVERY_S", save_every), \
+                mock.patch.object(N.Translator, "translate", translate):
+            summary = N.run({"engine": "local"}, logs.append)
+        return calls, published, marked, logs, summary, w.call_count
+
+    def test_model_not_answering_restarts_once_then_stops(self):
+        calls, published, marked, logs, summary, waits = self.run_with(lambda n: ("Merhaba.", "Google"))
+        self.assertEqual(len(calls), 2 * N.MAX_MISSES)  # 3 misses, a restart, 3 more, stop: not 10 x 2 minutes
+        self.assertEqual(waits, 2)  # at the start and the one restart; no second restart
+        self.assertEqual(published, [])  # nothing from Google goes into a pack
+        self.assertEqual(marked, [])  # the lines keep waiting for the next run
+        self.assertTrue(any("üst üste yanıt vermedi" in x for x in logs), logs)
+
+    def test_recovers_after_restart(self):
+        calls, published, marked, _, summary, waits = self.run_with(
+            lambda n: ("Merhaba.", "Google") if n <= N.MAX_MISSES else ("Merhaba.", "Yerel"))
+        self.assertEqual(waits, 2)
+        self.assertEqual(summary["Some Unknown Game"]["translated"], 10 - N.MAX_MISSES)
+
+    def test_progress_is_saved_along_the_way(self):
+        _, published, marked, _, summary, _ = self.run_with(lambda n: ("Merhaba.", "Yerel"), save_every=0)
+        self.assertEqual(summary["Some Unknown Game"]["translated"], 10)
+        self.assertGreater(len(published), 1)  # not only at the end
+        self.assertEqual(sorted(i for ids, state in marked for i in ids), list(range(1, 11)))  # each line once
+
+
+class WaitEngineTest(unittest.TestCase):
+    def test_listed_but_hung_model_is_restarted(self):
+        import checks as B
+
+        ok = B.Status("ok", "hazır", {})
+        with mock.patch.object(B, "check_ollama", return_value=ok), \
+                mock.patch.object(N, "_probe", side_effect=[False, True]) as probe, \
+                mock.patch.object(N, "_restart_ollama") as restart:
+            self.assertTrue(N._wait_engine({"engine": "local", "local_model": "m"}, lambda *_: None))
+        restart.assert_called_once()
+        self.assertEqual(probe.call_count, 2)
+
+    def test_still_hung_after_restart(self):
+        import checks as B
+
+        ok = B.Status("ok", "hazır", {})
+        logs = []
+        with mock.patch.object(B, "check_ollama", return_value=ok), \
+                mock.patch.object(N, "_probe", return_value=False), mock.patch.object(N, "_restart_ollama"):
+            self.assertFalse(N._wait_engine({"engine": "local", "local_model": "m"}, logs.append))
+        self.assertIn("yanıt vermiyor", logs[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

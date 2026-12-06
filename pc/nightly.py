@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pack_server as S
@@ -29,6 +30,10 @@ from translation import Glossary, Translator
 TASK_NAME = "Dilmac gece paketi"
 MAX_PER_GAME = 4000   # lines a run per game (GTA-sized games keep growing run by run)
 EVERY_MINUTES = 10    # how often the scheduled task looks at the pool
+SAVE_EVERY_S = 600    # progress is published this often: Windows stops the task after 4 hours (2026-12-06: a run
+                      # that saved only at its end lost everything it had done, run after run)
+MAX_MISSES = 3        # lines in a row the model did not answer: Ollama is restarted once, then the run stops
+PROBE_TIMEOUT_S = 120  # a one-word request; a cold start of the model fits in it
 
 
 def _log_default(msg: str) -> None:
@@ -58,21 +63,56 @@ def safe_output(en: str, tr: str) -> bool:
     return not any(m.group(0).lower() not in en.lower() for m in _LINK.finditer(tr))
 
 
-def _wait_engine(cfg: dict, log) -> bool:
-    """Gemma needs Ollama: started if it is not running."""
+def _probe(url: str, model: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
+    """Does the model answer at all? Ollama can list its models while the model itself hangs (2026-12-02: one
+    request stuck for four days, every later one failed after 3 minutes)."""
+    body = {"model": model, "messages": [{"role": "user", "content": "Say OK."}], "stream": False,
+            "options": {"num_predict": 4}}
+    req = urllib.request.Request(url.rstrip("/") + "/api/chat", data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _restart_ollama(log) -> None:
+    """Stops Ollama with its model process and starts it again (frees a hung model)."""
+    import checks as B
+
+    log("Ollama yanıt vermiyor; yeniden başlatılıyor.")
+    for image in ("ollama app.exe", "ollama.exe", "llama-server.exe"):
+        subprocess.run(["taskkill", "/F", "/T", "/IM", image], capture_output=True, creationflags=0x08000000)
+    time.sleep(3)
+    B.start_ollama()
+
+
+def _wait_engine(cfg: dict, log, restart_hung: bool = True) -> bool:
+    """Gemma needs Ollama: started if it is not running, restarted once if its model does not answer."""
     if cfg.get("engine") != "local":
         return True
     import checks as B
 
     url, model = cfg.get("local_url", "http://127.0.0.1:11434"), cfg.get("local_model", "")
-    if B.check_ollama(url, model).level == "ok":
+
+    def ready() -> bool:
+        for _ in range(60):
+            if B.check_ollama(url, model).level == "ok":
+                return True
+            time.sleep(2)
+        return False
+
+    if B.check_ollama(url, model).level != "ok":
+        B.start_ollama()
+    if ready() and _probe(url, model):
         return True
-    B.start_ollama()
-    for _ in range(60):
-        time.sleep(2)
-        if B.check_ollama(url, model).level == "ok":
+    if restart_hung:
+        _restart_ollama(log)
+        if ready() and _probe(url, model):
+            log("Ollama yeniden başladı, model yanıt veriyor.")
             return True
-    log(f"Ollama ya da '{model}' modeli hazır değil; gece çevirisi yapılamadı.")
+    log(f"Ollama ya da '{model}' modeli yanıt vermiyor; gece çevirisi yapılamadı.")
     return False
 
 
@@ -110,10 +150,41 @@ def run(cfg: dict, log=_log_default, max_per_game: int = MAX_PER_GAME, quiet: bo
         except (OSError, ValueError):
             current = {}
         out_lines: dict[str, str] = dict(current.get("lines") or {})
-        known, junk_ids, done_ids, translated = [], [], [], 0
+        known, junk_ids, done_ids = [], [], []
+        counts = {"translated": 0, "known": 0, "junk": 0}
+        unsaved = 0
         lines.sort(key=lambda x: (-int(x.get("installs") or 1), int(x["id"])))  # lines more players saw first
-        t0 = time.monotonic()
+        t0 = last_save = time.monotonic()
+
+        def save() -> None:
+            """Publishes the pool pack and marks the lines done so far (and only those)."""
+            nonlocal unsaved, last_save
+            if unsaved:
+                data = {"game": title, "source": "pool", "updated": time.strftime("%Y-%m-%d"), "lines": out_lines}
+                pack = S.publish_pack(cfg, pid, data, title=f"{title} (havuz)", auto=True)
+                log(f"{title}: {unsaved} yeni satır çevrildi, havuz paketi {len(out_lines)} satır "
+                    f"(sürüm {pack.get('version')}).")
+                current_file.parent.mkdir(parents=True, exist_ok=True)
+                current_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            if known or done_ids:
+                S.admin_set_state(cfg, known + done_ids, 1)
+            if junk_ids:
+                S.admin_set_state(cfg, junk_ids, 2)
+            counts["known"] += len(known)
+            counts["junk"] += len(junk_ids)
+            known.clear(), junk_ids.clear(), done_ids.clear()
+            unsaved, last_save = 0, time.monotonic()
+
+        misses, restarted = 0, False
         for line in lines[:max_per_game]:
+            if time.monotonic() - last_save >= SAVE_EVERY_S:
+                save()
+            if misses >= MAX_MISSES:
+                save()
+                if restarted or not _wait_engine(cfg, log):
+                    log(f"{title}: model {MAX_MISSES} satırda üst üste yanıt vermedi; kalanlar sonraki çalıştırmada.")
+                    break
+                restarted, misses = True, 0
             # "JASON: ..." -> the line without the name (the app looks packs up without it).
             en = M.split_speaker(line["en"], pack_.characters() if pack_ is not None else ())[1]
             if pack_ is not None and pack_.lookup(en):
@@ -126,9 +197,12 @@ def run(cfg: dict, log=_log_default, max_per_game: int = MAX_PER_GAME, quiet: bo
                 text, source = tr.translate(en)
             except Exception as e:
                 log(f"Çevrilemedi ({e}): {en[:60]}")
+                misses += 1
                 continue
             if source == "Google":
+                misses += 1
                 continue  # the model was not reached: try again next night
+            misses = 0
             if text == "-":
                 junk_ids.append(line["id"])
                 continue
@@ -137,21 +211,12 @@ def run(cfg: dict, log=_log_default, max_per_game: int = MAX_PER_GAME, quiet: bo
                 continue
             out_lines[en] = text
             done_ids.append(line["id"])
-            translated += 1
-        if translated:
-            data = {"game": title, "source": "pool", "updated": time.strftime("%Y-%m-%d"), "lines": out_lines}
-            pack = S.publish_pack(cfg, pid, data, title=f"{title} (havuz)", auto=True)
-            log(f"{title}: {translated} yeni satır çevrildi, havuz paketi {len(out_lines)} satır "
-                f"(sürüm {pack.get('version')}).")
-            current_file.parent.mkdir(parents=True, exist_ok=True)
-            current_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        if known or done_ids:
-            S.admin_set_state(cfg, known + done_ids, 1)
-        if junk_ids:
-            S.admin_set_state(cfg, junk_ids, 2)
-        summary[title] = {"translated": translated, "known": len(known), "junk": len(junk_ids),
-                          "left": max(0, len(lines) - max_per_game), "seconds": round(time.monotonic() - t0)}
-        log(f"{title}: pakette zaten olan {len(known)}, çöp {len(junk_ids)}, çevrilen {translated}.")
+            counts["translated"] += 1
+            unsaved += 1
+        save()
+        summary[title] = {**counts, "left": max(0, len(lines) - max_per_game),
+                          "seconds": round(time.monotonic() - t0)}
+        log(f"{title}: pakette zaten olan {counts['known']}, çöp {counts['junk']}, çevrilen {counts['translated']}.")
     return summary
 
 
