@@ -1,4 +1,5 @@
 """updater.py: version order, the manifest, the download check and the install script (run for real on a dummy exe)."""
+import ctypes
 import hashlib
 import io
 import os
@@ -249,14 +250,24 @@ class ApplyScript(unittest.TestCase):
 
     def test_another_copy_of_the_exe_is_stopped(self):
         """A second copy left running from the exe (opened during the update, a stray bootloader) locked it and
-        the setup gave up with exit code 5 on every try: the script stops it and the update lands."""
+        the setup gave up with exit code 5 on every try: the script stops it and the update lands. With 8.3 short
+        names (CI's TEMP is under RUNNER~1) on either side: Windows reports a process's path as it was
+        started, so the same file can show up under two names."""
+        for stray_short, target_short in ((True, True), (True, False), (False, True)):
+            with self.subTest(stray_short=stray_short, target_short=target_short):
+                self._stray_copy(stray_short, target_short)
+
+    def _stray_copy(self, stray_short, target_short):
         ping = Path(os.environ.get("WINDIR", "C:\\Windows")) / "System32" / "PING.EXE"
         with tempfile.TemporaryDirectory(prefix="dilmaç ı ") as d:
+            buf = ctypes.create_unicode_buffer(1024)
+            short = Path(buf.value if ctypes.windll.kernel32.GetShortPathNameW(d, buf, 1024) else d)
             root = Path(d)
-            target = root / "app" / "Dilmac.exe"
-            target.parent.mkdir()
-            shutil.copy(ping, target)
-            stray = subprocess.Popen([str(target), "-n", "300", "127.0.0.1"], stdout=subprocess.DEVNULL,
+            (root / "app").mkdir()
+            shutil.copy(ping, root / "app" / "Dilmac.exe")
+            target = (short if target_short else root) / "app" / "Dilmac.exe"
+            stray_exe = (short if stray_short else root) / "app" / "Dilmac.exe"
+            stray = subprocess.Popen([str(stray_exe), "-n", "300", "127.0.0.1"], stdout=subprocess.DEVNULL,
                                      creationflags=0x08000000)
             try:
                 updates = root / "updates"
@@ -266,18 +277,17 @@ class ApplyScript(unittest.TestCase):
                 u = U.Update("2026.11.30.14", "v2026.11.30.14", "", "Dilmac.exe", "0" * 64, 1)
                 me = subprocess.Popen([sys.executable, "-c", "pass"])
                 me.wait()
-                with mock.patch.object(U.os, "getpid", return_value=me.pid), \
-                        mock.patch.object(U.os, "getppid", return_value=me.pid):
+                with mock.patch.object(U.os, "getpid", return_value=me.pid),                         mock.patch.object(U.os, "getppid", return_value=me.pid):
                     started = []
                     U.apply(u, new, exe=target, popen=lambda *a, **k: started.append(subprocess.Popen(*a, **k)))
                 started[0].wait(timeout=90)
                 self.assertIsNotNone(stray.poll())
-                self.assertEqual(target.read_bytes(), b"new")
+                self.assertEqual((root / "app" / "Dilmac.exe").read_bytes(), b"new")
                 self.assertIn("kapatılıyor", (updates / "update.log").read_text(encoding="utf-8-sig"))
             finally:
                 if stray.poll() is None:
                     stray.kill()
-
+                stray.wait()
 
 if __name__ == "__main__":
     unittest.main()

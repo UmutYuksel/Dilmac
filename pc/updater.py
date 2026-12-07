@@ -201,13 +201,26 @@ SCRIPT = r"""param([string]$Kind, [string]$Package, [string]$Target, [string]$Ol
 $ErrorActionPreference = 'Stop'
 $log = Join-Path (Split-Path $Package) 'update.log'
 function Say($t) { Add-Content -LiteralPath $log -Value ((Get-Date -Format 's') + ' ' + $t) -Encoding UTF8 }
+# A path with its 8.3 short names (DILMAU~1) spelled out: Windows reports a process's path as it was started.
+function LongPath($p) {
+  try { $p = [IO.Path]::GetFullPath($p) } catch { return $p }
+  $parts = $p.Split('\'); $acc = $parts[0] + '\'
+  for ($i = 1; $i -lt $parts.Length; $i++) {
+    if (-not $parts[$i]) { continue }
+    $hit = @(); try { $hit = @([IO.Directory]::EnumerateFileSystemEntries($acc, $parts[$i])) } catch {}
+    $acc = if ($hit.Count -eq 1) { $hit[0] } else { Join-Path $acc $parts[$i] }
+  }
+  $acc
+}
 try {
   foreach ($id in ($Pids -split ',')) { Wait-Process -Id $id -Timeout 60 -ErrorAction SilentlyContinue }
   # Any other copy still running from this exe (one opened during the update, a bootloader left behind) keeps the
   # file locked: the setup then gives up (exit code 5) and the update never lands. Give it a moment, then stop it.
-  $full = [IO.Path]::GetFullPath($Target)
+  $full = LongPath $Target
+  $leaf = Split-Path $Target -Leaf
   for ($i = 0; $i -lt 30; $i++) {
-    $left = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $full) })
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='$leaf'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.ExecutablePath -and ((LongPath $_.ExecutablePath) -ieq $full) })
     if (-not $left) { break }
     if ($i -eq 10) {
       foreach ($p in $left) { Say "hala açık, kapatılıyor: $($p.ProcessId)"; Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
