@@ -357,6 +357,7 @@ class PS5Stream:
         self.audio = audio
         self.status = "stopped"
         self.err = ""
+        self.prohibited = False  # the PS5 shows content it will not stream (rp_prohibit)
         self._stop_event = threading.Event()
         self._ended = threading.Event()
         self._reason = ""
@@ -422,6 +423,17 @@ class PS5Stream:
             self._reason = ("PS5 bu kullanıcı için giriş kodu (passcode) istiyor. PS5'te ikinci hesabın giriş kodunu "
                            "kapat: Ayarlar > Kullanıcılar ve Hesaplar > Oturum Açma Ayarları.")
             self._ended.set()
+        elif kind == 4:
+            hidden = code != 0
+            if hidden == self.prohibited:
+                return
+            self.prohibited = hidden
+            try:
+                self.log("PS5 şu an Remote Play ile yayınlanmayan bir ekran gösteriyor (bazı sahneler, uygulamalar ve "
+                         "sistem ekranları); bu sırada altyazı okunamaz." if hidden else
+                         "PS5 ekranı yeniden yayınlanıyor.")
+            except Exception:  # no exception may escape a callback
+                pass
 
     # -------------------------------------------------------- thread
 

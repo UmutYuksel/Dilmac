@@ -24,7 +24,8 @@ typedef void (*kp_log_cb)(int level, const char *message);
 /* One video access unit. Returning 0 marks it as corrupt; a new keyframe is requested from the PS5. */
 typedef int (*kp_frame_cb)(const uint8_t *buf, size_t size, int32_t frames_lost, void *user);
 /* kind: 1 connected, 2 ended (code = ChiakiQuitReason, text = reason), 3 PS5 asks for a login PIN
- * (code = 1 if the previous one was wrong) */
+ * (code = 1 if the previous one was wrong), 4 the PS5 shows content it will not stream (code 1) or can again
+ * (code 0) */
 typedef void (*kp_event_cb)(int kind, int code, const char *text, void *user);
 /* Game audio: samples = per channel; pcm holds samples*channels int16 values (interleaved); rate in Hz. */
 typedef void (*kp_audio_cb)(const int16_t *pcm, size_t samples, uint32_t channels, uint32_t rate, void *user);

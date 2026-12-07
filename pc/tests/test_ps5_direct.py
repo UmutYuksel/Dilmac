@@ -295,6 +295,18 @@ class StreamTest(unittest.TestCase):
         track._on_event(2, 5, b"Remote Play is in use", None)
         self.assertEqual(track._reason, "Remote Play is in use")
 
+    def test_content_that_cannot_be_streamed(self):
+        """kind 4 (rp_prohibit): logged once per change, the stream goes on."""
+        lines = []
+        track = D.PS5Stream("192.0.2.1", log=lines.append)
+        for code in (1, 1, 0, 0, 1):
+            track._on_event(4, code, b"", None)
+        self.assertEqual(len(lines), 3)
+        self.assertIn("yayınlanmayan", lines[0])
+        self.assertIn("yeniden", lines[1])
+        self.assertTrue(track.prohibited)
+        self.assertFalse(track._ended.is_set())
+
 
 class MainLoopTest(unittest.TestCase):
     """run() in direct mode does not look for a window, it reads the PS5 stream's frame."""

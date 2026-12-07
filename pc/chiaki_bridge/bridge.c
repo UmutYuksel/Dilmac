@@ -236,6 +236,16 @@ static void on_event(ChiakiEvent *event, void *user)
 	}
 }
 
+/* The PS5 shows something it will not stream (rp_prohibit: some game scenes, apps, system screens) or can again.
+ * libchiaki calls this without checking that it is set, so it must always be: unset, the session crashed the app
+ * with a jump to address 0 as soon as the PS5 sent the flag (ctrl_connect, and later in the stream). */
+static void on_cantdisplay(void *user, bool cant_display)
+{
+	Session *s = (Session *)user;
+	if(s->event)
+		s->event(4, cant_display ? 1 : 0, "", s->user);
+}
+
 /*
  * Connects to the PS5 and starts the stream. resolution: 1=360p 2=540p 3=720p 4=1080p; fps: 30/60;
  * codec: 0=H.264 1=H.265. If audio is NULL no audio is requested; otherwise game audio is decoded from Opus and
@@ -286,6 +296,10 @@ KP_EXPORT void *kp_session_open(const char *host, const char *regist_key, const 
 	s->user = user;
 	chiaki_session_set_event_cb(&s->session, on_event, s);
 	chiaki_session_set_video_sample_cb(&s->session, on_video, s);
+	ChiakiCtrlDisplaySink display;
+	display.user = s;
+	display.cantdisplay_cb = on_cantdisplay;
+	chiaki_session_ctrl_set_display_sink(&s->session, &display);
 	if(audio)
 	{
 		ChiakiAudioSink sink;
