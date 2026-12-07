@@ -68,8 +68,39 @@ class AdbPathTest(unittest.TestCase):
             adb = Path(d) / "adb" / "adb.exe"
             adb.parent.mkdir()
             adb.write_bytes(b"")
-            with mock.patch.object(B.paths, "BUNDLE", Path(d)):
+            with mock.patch.object(B.paths, "BUNDLE", Path(d)), mock.patch.object(B.paths, "DATA", Path(d)):
                 self.assertEqual(B.adb_path(), adb)
+
+    def test_run_from_a_stable_copy(self):
+        """2026-12-07: run from the exe's temp folder (_MEI<random>, new on every start), adb made Windows Firewall
+        ask for network access on every translation start. It runs from its copy in the data folder."""
+        import tempfile
+        from unittest import mock
+
+        import checks as B
+
+        with tempfile.TemporaryDirectory() as d:
+            bundle, data = Path(d) / "_MEI123", Path(d) / "data"
+            (bundle / "adb").mkdir(parents=True)
+            data.mkdir()
+            for name, body in (("adb.exe", b"adb 1"), ("AdbWinApi.dll", b"api"), ("AdbWinUsbApi.dll", b"usb")):
+                (bundle / "adb" / name).write_bytes(body)
+            with mock.patch.object(B.paths, "BUNDLE", bundle), mock.patch.object(B.paths, "DATA", data):
+                adb = B.adb_path()
+                self.assertEqual(adb, data / "adb" / "adb.exe")
+                self.assertEqual(sorted(p.name for p in adb.parent.iterdir()), sorted(B.ADB_FILES))
+                self.assertTrue(B.own_adb(adb))
+                # The same files again (the next start, another _MEI folder): nothing is copied.
+                with mock.patch.object(B.os, "replace", side_effect=AssertionError("copied again")):
+                    self.assertEqual(B.adb_path(), adb)
+                # A new adb in a new version replaces the copy.
+                (bundle / "adb" / "adb.exe").write_bytes(b"adb 2")
+                self.assertEqual(B.adb_path().read_bytes(), b"adb 2")
+                # The copy is locked (an older adb server runs from it): the bundled one is used.
+                (bundle / "adb" / "adb.exe").write_bytes(b"adb 3")
+                with mock.patch.object(B.os, "replace", side_effect=PermissionError("in use")):
+                    self.assertEqual(B.adb_path(), bundle / "adb" / "adb.exe")
+            self.assertEqual(list((data / "adb").glob("*.new")), [])
 
 
 if __name__ == "__main__":

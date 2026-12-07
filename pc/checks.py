@@ -259,11 +259,61 @@ def allow_web_tv_firewall(port: int) -> bool:
                     f"localport={int(port)} profile=private,domain")
 
 
-def adb_path() -> Path | None:
-    """adb shipped inside the exe first, then the Android SDK, then PATH."""
+ADB_FILES = ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    import filecmp
+
+    try:
+        return b.is_file() and a.stat().st_size == b.stat().st_size and filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
+def stable_adb(bundled: Path) -> Path:
+    """The exe's adb copied to the data folder (%LOCALAPPDATA%\\Dilmac\\adb) and run from there. From the exe's temp
+    folder (_MEI<random>, new on every start) Windows Firewall saw a new program each time and asked for network
+    access again on every translation start; it remembers the answer per path. Falls back to the bundled one when the
+    copy cannot be made (a locked file, a full disk)."""
     import shutil
 
-    candidates = [paths.BUNDLE / "adb" / "adb.exe"]
+    folder = paths.DATA / "adb"
+    if bundled.parent.resolve() == folder.resolve():
+        return bundled
+    tmp = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ADB_FILES:
+            src, dst = bundled.parent / name, folder / name
+            if src.is_file() and not _same_file(src, dst):
+                tmp = dst.with_suffix(dst.suffix + ".new")
+                shutil.copy2(src, tmp)
+                os.replace(tmp, dst)  # fails while an older adb server runs from it: the bundled one is used then
+                tmp = None
+        return folder / "adb.exe"
+    except OSError:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        return bundled
+
+
+def own_adb(adb: Path) -> bool:
+    """adb that this app brought (its server is stopped after use, so no adb.exe is left running)."""
+    return adb.parent in (paths.BUNDLE / "adb", paths.DATA / "adb")
+
+
+def adb_path() -> Path | None:
+    """adb shipped inside the exe first (run from its copy in the data folder), then the Android SDK, then PATH."""
+    import shutil
+
+    bundled = paths.BUNDLE / "adb" / "adb.exe"
+    if bundled.is_file():
+        return stable_adb(bundled)
+    candidates = []
     for root in (os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT"),
                  str(Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk")):
         if root:
@@ -328,7 +378,7 @@ def install_tv(ip: str, log) -> bool:
         log(f"adb çalıştırılamadı: {e}")
         return False
     finally:
-        if adb.parent == paths.BUNDLE / "adb":
+        if own_adb(adb):
             # The adb server started from the exe's temp folder would keep it locked after the app closes.
             try:
                 run_adb("kill-server", duration=10)
@@ -386,7 +436,7 @@ def update_tv_app(ip: str, log, run=subprocess.run) -> bool | None:
         log(f"TV uygulaması güncellenemedi: {e}")
         return False
     finally:
-        if adb.parent == paths.BUNDLE / "adb":
+        if own_adb(adb):
             try:
                 run_adb("kill-server", duration=10)
             except (OSError, subprocess.TimeoutExpired):
