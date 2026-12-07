@@ -203,11 +203,27 @@ $log = Join-Path (Split-Path $Package) 'update.log'
 function Say($t) { Add-Content -LiteralPath $log -Value ((Get-Date -Format 's') + ' ' + $t) -Encoding UTF8 }
 try {
   foreach ($id in ($Pids -split ',')) { Wait-Process -Id $id -Timeout 60 -ErrorAction SilentlyContinue }
+  # Any other copy still running from this exe (one opened during the update, a bootloader left behind) keeps the
+  # file locked: the setup then gives up (exit code 5) and the update never lands. Give it a moment, then stop it.
+  $full = [IO.Path]::GetFullPath($Target)
+  for ($i = 0; $i -lt 30; $i++) {
+    $left = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and ($_.ExecutablePath -ieq $full) })
+    if (-not $left) { break }
+    if ($i -eq 10) {
+      foreach ($p in $left) { Say "hala açık, kapatılıyor: $($p.ProcessId)"; Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+    Start-Sleep -Milliseconds 500
+  }
   Start-Sleep -Milliseconds 800
   if ($Kind -eq 'installed') {
     Say "kurulum: $Package"
-    $p = Start-Process -FilePath $Package -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/relaunch=1' -PassThru -Wait
+    $setupLog = Join-Path (Split-Path $Package) 'setup.log'
+    $p = Start-Process -FilePath $Package -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/relaunch=1',"/LOG=`"$setupLog`"" -PassThru -Wait
     Say "kurulum bitti ($($p.ExitCode))"
+    if ($p.ExitCode -ne 0 -and (Test-Path -LiteralPath $Target)) {
+      Say "kurulum olmadı (ayrıntı: setup.log); eski sürüm yeniden açılıyor"
+      Start-Process -FilePath "$env:WINDIR\explorer.exe" -ArgumentList "`"$Target`""
+    }
   } else {
     for ($i = 0; $i -lt 30; $i++) {
       try {

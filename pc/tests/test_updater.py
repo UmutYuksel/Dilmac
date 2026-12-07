@@ -1,6 +1,8 @@
 """updater.py: version order, the manifest, the download check and the install script (run for real on a dummy exe)."""
 import hashlib
 import io
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -244,6 +246,37 @@ class ApplyScript(unittest.TestCase):
             self.assertEqual((updates / "Dilmac-previous.exe").read_bytes(), b"@echo old> started.txt\r\n")
             self.assertEqual((target.parent / "started.txt").read_text().strip(), "new")
             self.assertIn("yeni exe yerinde", (updates / "update.log").read_text(encoding="utf-8-sig"))
+
+    def test_another_copy_of_the_exe_is_stopped(self):
+        """A second copy left running from the exe (opened during the update, a stray bootloader) locked it and
+        the setup gave up with exit code 5 on every try: the script stops it and the update lands."""
+        ping = Path(os.environ.get("WINDIR", "C:\\Windows")) / "System32" / "PING.EXE"
+        with tempfile.TemporaryDirectory(prefix="dilmaç ı ") as d:
+            root = Path(d)
+            target = root / "app" / "Dilmac.exe"
+            target.parent.mkdir()
+            shutil.copy(ping, target)
+            stray = subprocess.Popen([str(target), "-n", "300", "127.0.0.1"], stdout=subprocess.DEVNULL,
+                                     creationflags=0x08000000)
+            try:
+                updates = root / "updates"
+                updates.mkdir()
+                new = updates / "Dilmac.exe"
+                new.write_bytes(b"new")
+                u = U.Update("2026.11.30.14", "v2026.11.30.14", "", "Dilmac.exe", "0" * 64, 1)
+                me = subprocess.Popen([sys.executable, "-c", "pass"])
+                me.wait()
+                with mock.patch.object(U.os, "getpid", return_value=me.pid), \
+                        mock.patch.object(U.os, "getppid", return_value=me.pid):
+                    started = []
+                    U.apply(u, new, exe=target, popen=lambda *a, **k: started.append(subprocess.Popen(*a, **k)))
+                started[0].wait(timeout=90)
+                self.assertIsNotNone(stray.poll())
+                self.assertEqual(target.read_bytes(), b"new")
+                self.assertIn("kapatılıyor", (updates / "update.log").read_text(encoding="utf-8-sig"))
+            finally:
+                if stray.poll() is None:
+                    stray.kill()
 
 
 if __name__ == "__main__":
