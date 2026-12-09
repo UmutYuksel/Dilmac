@@ -36,6 +36,7 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import netutil
 import paths
 
 APP_ID = "DilmacSubs.Dilmac"
@@ -478,7 +479,7 @@ def _post(url: str, body: bytes, content_type: str) -> bytes:
     req = urllib.request.Request(url, data=body, headers={"Content-Type": content_type}, method="POST")
     step = urllib.parse.urlparse(url).path
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with netutil.urlopen(req, timeout=60) as r:
             return r.read()
     except urllib.error.HTTPError as e:
         text = e.read(600).decode("utf-8", "replace").strip()

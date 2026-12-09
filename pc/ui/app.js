@@ -271,7 +271,7 @@ function ocrNeedsInstall(ocr) {
 function engineActions(engine) {
   const d = engine ? engine.data || {} : {};
   if (d.kind === 'opus' && d.model === false && !d.busy) return [['Modeli indir', () => adminFix('opus_download', 'Çeviri modeli', 'Bilgisayarda çalışan ücretsiz çeviri modeli (OPUS-MT, yaklaşık 475 MB) bir kez indirilecek. Devam edilsin mi?'), true]];
-  if (d.kind === 'local' && d.running === false && d.installed === false && !d.busy) return [['Ollama\'yı kur', () => adminFix('ollama_install', 'Ollama', 'Ollama (yapay zekâ ile çeviri, yaklaşık 1 GB) ollama.com\'dan indirilip bu bilgisayara kurulacak. Yönetici izni gerekmez. Kurulunca modeli indir düğmesi çıkar. Devam edilsin mi?'), true]];
+  if (d.kind === 'local' && d.running === false && d.installed === false && !d.busy) return [['Ollama\'yı kur', () => adminFix('ollama_install', 'Ollama', 'Ollama (yapay zekâ ile çeviri, yaklaşık 2 GB) ollama.com\'dan indirilip bu bilgisayara kurulacak. Yönetici izni gerekmez. Kurulunca modeli indir düğmesi çıkar. Devam edilsin mi?'), true]];
   if (d.kind === 'local' && d.running === false && !d.busy) return [['Ollama\'yı başlat', async () => { const r = await api.fix('ollama_start'); if (r.error) ask('Ollama', r.error, { cancel: false }); }, true]];
   if (d.kind === 'local' && d.model === false && !d.busy) return [['Modeli indir', () => adminFix('ollama_download', 'Modeli indir', `'${S.cfg.local_model}' modeli indirilecek (birkaç GB olabilir). Devam edilsin mi?`), true]];
   return [];

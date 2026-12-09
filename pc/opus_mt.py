@@ -17,6 +17,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import netutil
 import paths
 
 ARCHIVE_URL = ("https://huggingface.co/Unbakedcookie/live-translator-models/resolve/"
@@ -65,7 +66,7 @@ def download(progress=None, stop: threading.Event | None = None, url: str = ARCH
     last = 0.0
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Dilmac"})
-        with urllib.request.urlopen(req, timeout=30) as r, open(part, "wb") as f:
+        with netutil.urlopen(req, timeout=30) as r, open(part, "wb") as f:
             total = int(r.headers.get("Content-Length") or size)
             while True:
                 if stop is not None and stop.is_set():

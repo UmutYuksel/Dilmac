@@ -17,6 +17,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import netutil
 import paths
 
 # Subprocess without opening a window (no console window flashing)
@@ -588,7 +589,7 @@ def install_ollama(progress, url: str = OLLAMA_SETUP_URL) -> bool:
         folder.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(url, headers={"User-Agent": "Dilmac"})
         last = 0.0
-        with urllib.request.urlopen(req, timeout=30) as r, open(part, "wb") as f:
+        with netutil.urlopen(req, timeout=30) as r, open(part, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
             done = 0
             while chunk := r.read(1 << 20):

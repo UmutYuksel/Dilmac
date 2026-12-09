@@ -32,6 +32,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import netutil
 import paths
 
 APP_ID = "com.dilmac.tv"
@@ -420,7 +421,7 @@ def extend_session(client, log, force: bool = False) -> None:
             "süreyi ara sıra EXTEND ile uzat.")
         return
     try:
-        with urllib.request.urlopen(RESET_SESSION_URL + urllib.parse.quote(token, safe=""), timeout=10) as r:
+        with netutil.urlopen(RESET_SESSION_URL + urllib.parse.quote(token, safe=""), timeout=10) as r:
             body = r.read(4000).decode("utf-8", "replace")
     except (urllib.error.URLError, OSError) as e:
         log(f"LG geliştirici modu süresi uzatılamadı ({e}).")

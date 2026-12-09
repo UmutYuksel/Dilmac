@@ -31,6 +31,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import netutil
 import paths
 import textutil as M
 
@@ -90,7 +91,7 @@ def request(base: str, method: str, path: str, *, secret: str | None = None, adm
         h["Authorization"] = f"Bearer {admin}"
     req = urllib.request.Request(base + path, data=body, headers=h, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with netutil.urlopen(req, timeout=timeout) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers or {}), e.read()

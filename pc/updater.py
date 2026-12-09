@@ -27,6 +27,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+import netutil
 import paths
 
 REPO = "UmutYuksel/Dilmac"
@@ -94,7 +95,7 @@ def install_kind(exe: Path | None = None) -> str:
 
 def _get(url: str, timeout: float = 15):
     req = urllib.request.Request(url, headers={"User-Agent": f"Dilmac/{current_version() or 'dev'}"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return netutil.urlopen(req, timeout=timeout)
 
 
 def from_manifest(data: dict, kind: str, current: str) -> Update | None:
