@@ -81,6 +81,31 @@ class ApiTest(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("TV", r["error"])
 
+    def test_tv_mac_is_not_looked_up_after_every_check(self):
+        """A TV missing from the neighbor table (another network) must not run `arp -a` every few seconds."""
+        import time
+
+        class AtOnce:
+            def __init__(self, target, **k):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        calls = []
+        self.api._statuses["tv"] = {"level": "ok"}
+        cfg = {"tv_ip": "192.168.1.59", "tv_type": "android"}
+        with mock.patch.object(gui_web.B, "arp_macs", lambda: calls.append(1) or {}), \
+                mock.patch.object(gui_web.threading, "Thread", AtOnce):
+            for _ in range(5):
+                self.api._tv_followup(cfg)
+            self.assertEqual(len(calls), 1)
+            with mock.patch.object(gui_web.time, "monotonic", return_value=time.monotonic() + 301):
+                self.api._tv_followup(cfg)  # again after 5 minutes
+            self.assertEqual(len(calls), 2)
+            self.api._tv_followup({"tv_ip": "192.168.1.60", "tv_type": "android"})  # a new address: at once
+            self.assertEqual(len(calls), 3)
+
 
 class PageTest(unittest.TestCase):
     def test_files(self):

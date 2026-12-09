@@ -8,6 +8,9 @@ game's lines come in is dropped (the player switched to a game without a pack).
 
 Until the game is known for sure (recognized from the lines, chosen by the user or answered when asked) the lines are
 not given to the shared pool under any game: a game remembered from the last session may not be the one being played.
+They are held (Held) and get the game once it is sure, but only those of the current reading run: switching games on
+the PS5 leaves a pause of more than GAP_S without subtitles, so a line read before such a pause may be another game's
+(2026-12-09: GTA VI, then AC Origins without a pack, then GTA VI again gave 181 AC Origins lines to the GTA VI pool).
 """
 from __future__ import annotations
 
@@ -27,6 +30,9 @@ STALE_S = 60.0        # the recognized game had no line of its own for this long
 OTHER_VOTES = 3       # ...and this many lines of another game came: it is dropped
 ASK_AFTER_S = 120.0   # the game still unknown this long after the start: the user is asked once
 OCR_MIN = 8           # the OCR key is used from this length (a short piece could be any game's)
+GAP_S = 60.0          # no line read this long: a new reading run (a game switch always makes such a pause)
+RUN_SLACK_S = 10.0    # a clip starts a moment before its line was sent: this much before the run still counts
+HELD_MAX = 3000       # held lines and clips at most; the oldest is written without a game beyond it
 # Only a line this long tells the game: "Let's go.", "Hey girls!", "What are you doing?" are in every game's script, so
 # with GTA VI the only game with a pack, AC Origins' common lines would make it GTA VI.
 MIN_WORDS, MIN_CHARS = 5, 24
@@ -113,13 +119,18 @@ class GameSense:
         self.own_at = self.started
         self.others: collections.Counter[str] = collections.Counter()
         self.asked = False
+        self.last_note: float | None = None
+        self.run_since = self.started   # when the current reading run began (see in_run)
 
     def note(self, text: str) -> str | None:
+        now = self.clock()
+        if self.last_note is None or now - self.last_note >= GAP_S:
+            self.run_since = now
+        self.last_note = now
         if self.source == "user":
             return None
         g = self.index.game_of(text)
         self.recent.append(g)
-        now = self.clock()
         if g is not None and g == self.key:
             self.own_at = now
             self.others.clear()
@@ -165,7 +176,103 @@ class GameSense:
         self.asked = True
         return True
 
+    def in_run(self, seen: float) -> bool:
+        """A line first seen at `seen` (clock time) belongs to the current reading run: no pause of GAP_S since, so no
+        game switch either."""
+        return seen >= self.run_since - RUN_SLACK_S
+
     @property
     def pool_game(self) -> str:
         """The game the shared pool gets the lines under: only a game known for sure."""
         return self.title if self.sure and self.title else ""
+
+
+@dataclass
+class HeldItem:
+    """A read line (pc/lines/<day>.jsonl) or a saved clip (voices/clips.jsonl) whose record gets the game once it is
+    sure. pool: (en, track, source) for the shared pool; clip: the clip's voice vectors for the clip uploader."""
+    seen: float                     # clock time the line was first seen
+    folder: Path
+    filename: str
+    record: dict
+    pool: tuple | None = None
+    clip: dict | None = None
+    given: str | None = None        # the game the record was written with ("" none); None while held
+
+
+class Held:
+    """The records of lines and clips read while the game is not sure. Each is written once: with the game when it
+    becomes sure and the item is of the current reading run, without a game (and kept from the pool) otherwise.
+    write(folder, filename, record) appends one JSON line."""
+
+    def __init__(self, write, line_pool=None, clip_uploader=None, log=lambda s: None, max_items: int = HELD_MAX):
+        self.write, self.line_pool, self.clip_uploader, self.log = write, line_pool, clip_uploader, log
+        self.max_items = max_items
+        self.items: list[HeldItem] = []
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def add(self, item: HeldItem, sense: GameSense) -> None:
+        """A new line or clip: written at once while the game is sure, held otherwise."""
+        if sense.pool_game:
+            self._give(item, sense.pool_game)
+            return
+        self.prune(sense)
+        if not sense.in_run(item.seen):
+            self._give(item, "")
+            return
+        if len(self.items) >= self.max_items:
+            self._give(self.items.pop(0), "")
+        self.items.append(item)
+
+    def attach_clip(self, item: HeldItem, clip: dict | None) -> None:
+        """The clip's voice vectors, computed after the record was made: uploaded with the game the record got."""
+        if not clip:
+            return
+        if item.given is None:
+            item.clip = clip
+        elif item.given and self.clip_uploader is not None:
+            self.clip_uploader.add(item.given, clip)
+
+    def prune(self, sense: GameSense) -> None:
+        """Items read before the current run are written without a game: another game may have been played then."""
+        old = [it for it in self.items if not sense.in_run(it.seen)]
+        if not old:
+            return
+        self.items = [it for it in self.items if sense.in_run(it.seen)]
+        for it in old:
+            self._give(it, "")
+        lines = sum(it.pool is not None for it in old)
+        if lines:
+            self.log(f"Oyun belli olmadan okunan {lines} satır havuza gönderilmedi: o sırada başka bir oyun "
+                     "oynanmış olabilir.")
+
+    def settle(self, game: str, sense: GameSense) -> int:
+        """The game is sure now: the current run's items get it. Returns how many lines went to the pool."""
+        self.prune(sense)
+        items, self.items = self.items, []
+        for it in items:
+            self._give(it, game)
+        return sum(it.pool is not None for it in items) if game else 0
+
+    def close(self) -> None:
+        """The session ends with the game unknown: what is held is written without a game."""
+        items, self.items = self.items, []
+        for it in items:
+            self._give(it, "")
+
+    def _give(self, item: HeldItem, game: str) -> None:
+        item.given = game
+        item.record["game"] = game
+        if game or not item.record.get("guess"):
+            # "guess" (the game loaded when the line was read) stays only on a record without a game: pack_tool
+            # pending offers such a line for that game only, where the maintainer checks it by its scene.
+            item.record.pop("guess", None)
+        self.write(item.folder, item.filename, item.record)
+        if not game:
+            return
+        if item.pool is not None and self.line_pool is not None:
+            self.line_pool.add(game, *item.pool)
+        if item.clip and self.clip_uploader is not None:
+            self.clip_uploader.add(game, item.clip)

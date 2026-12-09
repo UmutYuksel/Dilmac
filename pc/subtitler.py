@@ -534,7 +534,14 @@ class RunControl:
         return choice
 
 
-HELD_MAX = 3000  # lines read while the game is not sure, kept for the pool until it is
+def append_jsonl(folder: Path, filename: str, data_: dict) -> None:
+    """One JSON line appended to folder/filename (the line and clip records)."""
+    try:
+        folder.mkdir(exist_ok=True)
+        with open(folder / filename, "a", encoding="utf-8") as f:
+            f.write(json.dumps(data_, ensure_ascii=False) + "\n")
+    except OSError as e:
+        log(f"Kayıt yazılamadı: {e}")
 
 
 def game_state(sense) -> dict:
@@ -580,10 +587,12 @@ async def run(cfg: dict, notify=None, control: RunControl | None = None) -> None
         log(f"Oyun okunan satırlardan tanınacak ({len(index.games)} oyunun paketi var)"
             + (f"; geçen seferki: {sense.title}" if sense.title else "") + ".")
     notify("game", **game_state(sense))
-    shared = {"line_pool": pack_server.LinePool(cfg, log),
-              # our own PCs: every clip's voice vectors go to the server
-              "clip_uploader": pack_server.ClipUploader(cfg, log),
-              "sense": sense, "control": control, "held": [], "audio_buffer": None, "ps5": None}
+    line_pool = pack_server.LinePool(cfg, log)
+    clip_uploader = pack_server.ClipUploader(cfg, log)  # our own PCs: every clip's voice vectors go to the server
+    shared = {"line_pool": line_pool, "clip_uploader": clip_uploader, "sense": sense, "control": control,
+              # line and clip records while the game is not sure (written with the game once it is)
+              "held": game_sense.Held(append_jsonl, line_pool, clip_uploader, log),
+              "audio_buffer": None, "ps5": None}
     if cfg.get("connection") == "direct":
         if not cfg.get("ps5_ip"):
             raise ConfigError("Doğrudan bağlantı için PS5 IP adresi gerekli (Ayarlar > PS5 IP adresi).")
@@ -607,6 +616,7 @@ async def run(cfg: dict, notify=None, control: RunControl | None = None) -> None
     finally:
         if shared["ps5"] is not None:
             await asyncio.to_thread(shared["ps5"].stop)
+        shared["held"].close()  # the game never became sure: the records are written without it
         await asyncio.to_thread(shared["line_pool"].close)
         await asyncio.to_thread(shared["clip_uploader"].close)
 
@@ -705,36 +715,25 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
         return colors.get(speaker) or colors.get("character")
 
     def append_record(filename: str, data_: dict, folder: Path = FRAME_DIR) -> None:
-        try:
-            folder.mkdir(exist_ok=True)
-            with open(folder / filename, "a", encoding="utf-8") as f:
-                f.write(json.dumps(data_, ensure_ascii=False) + "\n")
-        except OSError as e:
-            log(f"Kayıt yazılamadı: {e}")
+        append_jsonl(folder, filename, data_)
 
     def log_line(track: Track, full_: str, piece_: str, tr: str, source: str, ms: float) -> None:
         """Every translated line goes to pc/lines/<day>.jsonl (the game pack is made from it; independent of save_frames,
-        always on)."""
-        append_record(time.strftime("%Y-%m-%d") + ".jsonl",
-              {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "game": sense.pool_game,
-               "track": track.name, "en": full_, "part": piece_, "tr": tr, "source": source, "ms": round(ms)},
-              paths.LINES_DIR)
-        if tr != "-":  # lines no pack had go to the shared pool (if on), under the game only when it is sure
-            if sense.pool_game:
-                line_pool.add(sense.pool_game, full_, track.name, source)
-            elif len(held) < HELD_MAX:
-                held.append((full_, track.name, source))
+        always on) and, if no pack had it, to the shared pool (if on). Under the game only when it is sure: until then
+        the record is held (game_sense.Held)."""
+        record = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "game": "", "guess": sense.title or "", "track": track.name,
+                  "en": full_, "part": piece_, "tr": tr, "source": source, "ms": round(ms)}
+        held.add(game_sense.HeldItem(time.monotonic() - ms / 1000, paths.LINES_DIR, time.strftime("%Y-%m-%d") + ".jsonl",
+                                     record, pool=(full_, track.name, source) if tr != "-" else None), sense)
 
     def game_event(event: str | None) -> None:
         """What the read lines (or the user) said about the game."""
         if event is None:
             return
         if event in ("recognized", "confirmed", "chosen") and sense.pool_game:
-            for en, track_name, source in held:
-                line_pool.add(sense.pool_game, en, track_name, source)
-            if held:
-                log(f"Oyun belli olana kadar bekletilen {len(held)} satır {sense.pool_game} için havuza eklendi.")
-            held.clear()
+            n = held.settle(sense.pool_game, sense)
+            if n:
+                log(f"Oyun belli olana kadar bekletilen {n} satır {sense.pool_game} için havuza eklendi.")
             if not cfg.get("game_mode", "auto") == "manual":
                 remember_game(sense.title or "")
         if event == "recognized":
@@ -1113,14 +1112,16 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
                 log(f"Ses parçası kaydedilemedi: {e}")
                 return
             now_ = time.monotonic()
-            record = {"file": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "game": sense.pool_game, "en": en,
+            record = {"file": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "game": "", "en": en,
                      "speaker": known, "loudness": round(S.loudness(mono)),
                      # clip start = CLIP_BEFORE before first seen; how long after first seen the next line started
                      "first": round(time.time() - (now_ - t_first), 3), "lead": CLIP_BEFORE,
                      "end": round(audio_window_end(t_first, t_first + CLIP_AFTER) - t_first, 3)}
             if voice_speaker:
                 record.update(voice_speaker=voice_speaker, similarity=round(similarity, 3))
-            append_record(paths.CLIP_LIST, record, paths.VOICES)
+            # Written with the game, or held until the game is sure (like the line records).
+            item = game_sense.HeldItem(t_first, paths.VOICES, paths.CLIP_LIST, record)
+            held.add(item, sense)
             if recognizer is not None and clip_uploader.on:
                 # Vectors only, no audio: the pool PC builds the profiles from them (it cannot run the voice model).
                 try:
@@ -1128,7 +1129,7 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
                 except Exception as e:
                     log(f"Ses vektörü çıkarılamadı: {e}")
                     clip = None
-                clip_uploader.add(sense.pool_game, clip)  # nothing while the game is not sure
+                held.attach_clip(item, clip)  # uploaded under the record's game; nothing without one
 
         task = asyncio.create_task(job())
         pending.add(task)

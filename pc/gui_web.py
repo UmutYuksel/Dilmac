@@ -243,6 +243,7 @@ class Api:
         self._tv_scan_last = -1e9
         self._tv_wake_last = -1e9
         self._tv_mac_ip = ""            # the address whose MAC is already remembered
+        self._tv_mac_try = ("", -1e9)   # the address last looked up in the neighbor table, and when
         self._update: updater.Update | None = None
         self._update_busy = False
         if start_checker:
@@ -498,7 +499,12 @@ class Api:
             return
         now = time.monotonic()
         job = None
-        if level == "ok" and self._tv_mac_ip != ip:
+        if (level == "ok" and self._tv_mac_ip != ip
+                and (self._tv_mac_try[0] != ip or now - self._tv_mac_try[1] > 300)):
+            # Once per address and then at most every 5 minutes: a TV outside the PC's own network is never in its
+            # neighbor table, and `arp -a` would otherwise run after every check (every few seconds).
+            self._tv_mac_try = (ip, now)
+
             def job():
                 mac = B.arp_macs().get(ip)
                 if mac:

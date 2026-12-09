@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -119,6 +120,163 @@ class IndexTest(unittest.TestCase):
         self.assertFalse(s.should_ask())
         clock.t = G.ASK_AFTER_S
         self.assertTrue(s.should_ask())
+
+    def test_a_pause_starts_a_new_run(self):
+        clock = Clock()
+        s = G.GameSense(self.index, "", clock=clock)
+        clock.t = 100
+        s.note("Assassin's line 1")
+        clock.t = 100 + G.GAP_S - 1
+        s.note("Assassin's line 2")
+        self.assertEqual(s.run_since, 100)
+        self.assertTrue(s.in_run(100))
+        clock.t = 100 + 2 * G.GAP_S
+        s.note("Lucia, where is the car number 1?")
+        self.assertEqual(s.run_since, clock.t)
+        self.assertFalse(s.in_run(100 + G.GAP_S - 1))
+        self.assertTrue(s.in_run(clock.t - 2))  # a clip starts a moment before its line was sent
+
+
+class Pool:
+    def __init__(self):
+        self.lines, self.clips = [], []
+
+    def add(self, game, en, *rest):
+        self.lines.append((game, en))
+
+
+class Uploader:
+    def __init__(self):
+        self.clips = []
+
+    def add(self, game, clip):
+        self.clips.append((game, clip["file"]))
+
+
+class HeldTest(unittest.TestCase):
+    """The records of lines and clips read while the game is not sure get it only within the current reading run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        (d / "gta6.json").write_text(json.dumps({"game": "Grand Theft Auto VI", "lines": GTA}), encoding="utf-8")
+        self.index = G.PackIndex.build([d])
+        self.clock = Clock()
+        self.written: list[dict] = []
+        self.pool, self.uploader = Pool(), Uploader()
+        self.held = G.Held(lambda folder, name, record: self.written.append(dict(record)), self.pool, self.uploader)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def read(self, sense, text, step=3.0, clip=False):
+        """A line read and sent (note), then its record made, like subtitler's log_line."""
+        self.clock.t += step
+        event = sense.note(text)
+        item = G.HeldItem(self.clock.t, Path("."), "lines.jsonl", {"game": "", "guess": sense.title or "", "en": text},
+                          pool=(text, "speech", "x"))
+        self.held.add(item, sense)
+        if event in ("recognized", "confirmed", "chosen") and sense.pool_game:
+            self.held.settle(sense.pool_game, sense)
+        return event
+
+    def games_of(self, prefix):
+        return {r["game"] for r in self.written if r["en"].startswith(prefix)}
+
+    def test_another_games_lines_after_a_switch_do_not_go_to_the_pool(self):
+        """GTA VI, ~10 min of AC Origins (no pack), GTA VI again: before, 181 AC Origins lines went to GTA VI's pool."""
+        s = G.GameSense(self.index, "Grand Theft Auto VI", clock=self.clock)
+        for i in range(8):
+            self.read(s, f"Lucia, where is the car number {i}?")
+        self.clock.t += 2 * G.GAP_S  # back to the PS5 menu, AC Origins started
+        ac_events = [self.read(s, f"Assassin's long line number {i} of the game") for i in range(200)]
+        unsure = ac_events.index("unsure")
+        self.clock.t += 2 * G.GAP_S  # GTA VI again
+        events = [self.read(s, f"Lucia, where is the car number {i}?") for i in range(10, 20)]
+        self.assertIn("confirmed", events)
+        self.assertEqual(len(self.written), 8 + 200 + 10)        # every record written once
+        ac_records = [r for r in self.written if r["en"].startswith("Assassin")]
+        # Until GTA VI turned unsure (READ_WINDOW lines without its own) they still went to it, none after.
+        self.assertLess(unsure, G.READ_WINDOW)
+        self.assertEqual(len([en for g, en in self.pool.lines if en.startswith("Assassin")]), unsure)
+        self.assertEqual({r["game"] for r in ac_records[unsure:]}, {""})
+        self.assertEqual({r.get("guess") for r in ac_records[unsure:]}, {"Grand Theft Auto VI"})
+        self.assertEqual(self.games_of("Lucia"), {"Grand Theft Auto VI"})
+        self.assertFalse(any("guess" in r for r in self.written if r["game"]))
+        self.assertEqual(len(self.held), 0)
+
+    def test_lines_before_the_game_is_sure_get_it_in_the_same_run(self):
+        """A new mission at the start: lines no pack has come first, then the pack's lines tell the game."""
+        s = G.GameSense(self.index, "Grand Theft Auto VI", clock=self.clock)
+        for i in range(30):
+            self.read(s, f"Some brand new mission line number {i}")
+        self.assertEqual(self.written, [])                          # held, not written without a game
+        for i in range(G.THRESHOLD):
+            self.read(s, f"Lucia, where is the car number {i}?")
+        self.assertEqual(self.games_of("Some brand new"), {"Grand Theft Auto VI"})
+        self.assertEqual(len([en for g, en in self.pool.lines if en.startswith("Some brand new")]), 30)
+
+    def test_unknown_to_the_end_is_written_without_a_game(self):
+        s = G.GameSense(self.index, "Grand Theft Auto VI", clock=self.clock)
+        for i in range(5):
+            self.read(s, f"Assassin's long line number {i} of the game")
+        self.held.close()
+        self.assertEqual(self.games_of("Assassin"), {""})
+        self.assertEqual(self.pool.lines, [])
+
+    def test_users_choice_takes_the_run(self):
+        s = G.GameSense(self.index, "", clock=self.clock)
+        for i in range(5):
+            self.read(s, f"Assassin's long line number {i} of the game")
+        s.choose("Assassin's Creed Origins")
+        self.assertEqual(self.held.settle(s.pool_game, s), 5)
+        self.assertEqual(self.games_of("Assassin"), {"Assassin's Creed Origins"})
+
+    def test_clip_vectors_follow_the_records_game(self):
+        s = G.GameSense(self.index, "Grand Theft Auto VI", clock=self.clock)
+        self.clock.t = 10
+        s.note("Some brand new mission line number 1")
+        early = G.HeldItem(10, Path("."), "clips.jsonl", {"game": "", "en": "a", "file": "a.wav"})
+        self.held.add(early, s)
+        self.held.attach_clip(early, {"file": "a.wav"})       # vectors ready while the game is not sure: kept
+        late = G.HeldItem(11, Path("."), "clips.jsonl", {"game": "", "en": "b", "file": "b.wav"})
+        self.held.add(late, s)
+        for i in range(G.THRESHOLD):
+            self.read(s, f"Lucia, where is the car number {i}?")
+        self.held.attach_clip(late, {"file": "b.wav"})        # vectors ready after the game became sure
+        self.assertEqual(self.uploader.clips, [("Grand Theft Auto VI", "a.wav"), ("Grand Theft Auto VI", "b.wav")])
+        lost = G.HeldItem(12, Path("."), "clips.jsonl", {"game": "", "en": "c", "file": "c.wav"})
+        lost.given = ""
+        self.held.attach_clip(lost, {"file": "c.wav"})        # written without a game: not uploaded
+        self.assertEqual(len(self.uploader.clips), 2)
+
+    def test_at_most_held_max(self):
+        held = G.Held(lambda folder, name, record: self.written.append(dict(record)), max_items=3)
+        s = G.GameSense(self.index, "", clock=self.clock)
+        for i in range(5):
+            self.clock.t += 1
+            s.note(f"x {i}")
+            held.add(G.HeldItem(self.clock.t, Path("."), "l", {"game": "", "en": f"x {i}"}), s)
+        self.assertEqual(len(held), 3)
+        self.assertEqual([r["en"] for r in self.written], ["x 0", "x 1"])
+
+
+class PendingRecordsTest(unittest.TestCase):
+    def test_lines_without_a_game_are_no_games_pending_lines(self):
+        import pack_tool
+
+        with tempfile.TemporaryDirectory() as d:
+            rows = [{"t": "2026-12-09T10:00:00", "game": "Grand Theft Auto VI", "en": "gta"},
+                    {"t": "2026-12-09T10:00:01", "game": "", "en": "unknown"},
+                    {"t": "2026-12-09T10:00:02", "game": "GTA 6", "en": "alias"},
+                    {"t": "2026-12-09T10:00:03", "game": "Assassin's Creed Origins", "en": "ac"},
+                    {"t": "2026-12-09T10:00:04", "game": "", "guess": "Grand Theft Auto VI", "en": "new mission"},
+                    {"t": "2026-12-09T10:00:05", "game": "", "guess": "Assassin's Creed Origins", "en": "ac unsure"}]
+            (Path(d) / "2026-12-09.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+            with mock.patch.object(pack_tool.paths, "LINES_DIR", Path(d)):
+                self.assertEqual([r["en"] for r in pack_tool.from_records("Grand Theft Auto VI", ["GTA 6"])],
+                                 ["gta", "alias", "new mission"])
+                self.assertEqual(len(pack_tool.from_records("")), 6)
 
 
 if __name__ == "__main__":

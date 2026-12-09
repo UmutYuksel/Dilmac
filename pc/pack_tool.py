@@ -41,8 +41,10 @@ def _time(s: str) -> float:
     return datetime.fromisoformat(s).timestamp()
 
 
-def from_records(game_title: str) -> list[dict]:
-    """[{t, track, en}] from pc/lines/*.jsonl, by time."""
+def from_records(game_title: str, names: list[str] | None = None) -> list[dict]:
+    """[{t, track, en}] from pc/lines/*.jsonl, by time. game_title: only that game's lines (its name or one of its
+    aliases, names); "" all."""
+    games = {M.text_key(a) for a in [game_title, *(names or [])] if a}
     out = []
     for f in sorted(paths.LINES_DIR.glob("*.jsonl")) if paths.LINES_DIR.is_dir() else []:
         for line_count in f.read_text(encoding="utf-8").splitlines():
@@ -50,7 +52,9 @@ def from_records(game_title: str) -> list[dict]:
                 r = json.loads(line_count)
             except ValueError:
                 continue
-            if game_title and r.get("game") and M.text_key(r["game"]) != M.text_key(game_title):
+            # Since 2026-12-09 a line read while the game was not sure has no game, only the game loaded then
+            # ("guess"): it is offered for that game only (a new mission's lines are rarely in the pack), never for any.
+            if games and M.text_key(r.get("game") or r.get("guess") or "") not in games:
                 continue
             out.append({"t": _time(r["t"]), "track": r.get("track", "speech"), "en": r["en"]})
     return sorted(out, key=lambda r: r["t"])
@@ -337,7 +341,7 @@ def main() -> None:
         return
     pack_ = hand_pack(game_title, names)
     skipped = skipped_keys(game_title, names)
-    lines_ = from_frames(cfg) if args.frames else from_records(game_title)
+    lines_ = from_frames(cfg) if args.frames else from_records(game_title, names)
     scenes = pending_lines(lines_, pack_, lexicon, skipped)
     if args.pool:
         seen = {M.ocr_key(r["en"]) for s in scenes for r in s}
