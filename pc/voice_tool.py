@@ -114,6 +114,9 @@ def speaker_of(k: dict, pack_) -> str | None:
 # the character it was read from, a role into "pedestrian" and drops what is not a person.
 EXTRA_ROLES = {"vagrant", "vagrants", "hostage", "victim", "paramedic", "paramedics", "stylist", "hairdresser"}
 NOT_NAMES = {"yeah", "unknownlanguage"}
+# Names the game shows before the lines of many different people (a gang, "Criminal" for any street criminal): a
+# group like "pedestrian", never one profile; one profile of many voices takes everyone's lines.
+GANGS = {"Final Chapter", "Criminal"}
 MIN_NAME_CLIPS = 3  # a name read fewer times than this (and not a character of the pack) is a misread, not a voice
 
 
@@ -125,6 +128,9 @@ def clean_labels(labeled: list[tuple[dict, str | None]], pack_) -> list[tuple[di
     chars = list(pack_.characters()) if hasattr(pack_, "characters") else []
 
     def role_or_name(s: str | None) -> str | None:
+        if s and any(difflib.SequenceMatcher(None, M.ocr_key(s), M.ocr_key(g), autojunk=False).ratio() >= 0.8
+                     for g in GANGS):
+            return "pedestrian"
         if not s or s in S.GROUP_LABELS or s in chars:  # speaker_label would take "Wyman" for "woman"
             return s
         plain = M.strip_marks(s).casefold()

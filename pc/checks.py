@@ -203,6 +203,70 @@ def scan_tvs() -> list[dict]:
                                           not (r["lg"] or r["samsung"]), ipaddress.IPv4Address(r["ip"])))
 
 
+def arp_macs() -> dict[str, str]:
+    """IPv4 -> MAC address ('aa-bb-cc-dd-ee-ff') from Windows' neighbor table (`arp -a`). The network scan fills it:
+    every host that answered or refused a connection is in it."""
+    import re
+
+    try:
+        r = subprocess.run(["arp", "-a"], capture_output=True, text=True, timeout=10, creationflags=_NO_WINDOW,
+                           stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+    except Exception:
+        return {}
+    out = {}
+    for ip, mac in re.findall(r"(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{2}(?:[-:][0-9a-fA-F]{2}){5})", r.stdout):
+        mac = mac.lower().replace(":", "-")
+        if mac != "ff-ff-ff-ff-ff-ff" and not mac.startswith("01-00-5e"):  # broadcast, multicast
+            out[ip] = mac
+    return out
+
+
+def relocate_tv(cfg: dict) -> dict | None:
+    """The saved TV when it is no longer at its saved address (the router gave it a new one): the network scan's TV
+    with the saved MAC address; without a saved MAC, the only TV of the saved kind. None: not found."""
+    kind = cfg.get("tv_type", "android")
+    rows = [r for r in scan_tvs() if r["kind"] == kind]
+    mac = (cfg.get("tv_mac") or "").lower()
+    if mac:
+        macs = arp_macs()
+        rows = [r for r in rows if macs.get(r["ip"]) == mac]
+    if len(rows) != 1 or rows[0]["ip"] == cfg.get("tv_ip"):
+        return None
+    return rows[0]
+
+
+def wake_tv_app(ip: str, run=subprocess.run) -> bool:
+    """The Android TV app's subtitle service started over adb when the TV is on but the app does not answer (a TV
+    that comes back from standby does not boot, so the app's boot start does not run). Quiet when adb or the TV's
+    debugging permission is not there. True: started."""
+    adb = adb_path()
+    if adb is None or not ip:
+        return False
+    dest = ip if ":" in ip else f"{ip}:{ADB_PORT}"
+
+    def run_adb(*args, duration=15):
+        r = run([str(adb), *args], capture_output=True, text=True, timeout=duration, creationflags=_NO_WINDOW,
+                stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
+        return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+    try:
+        run_adb("connect", dest, duration=10)
+        _, state = run_adb("-s", dest, "get-state", duration=10)
+        if state != "device":
+            return False
+        code, _ = run_adb("-s", dest, "shell", "am", "start-foreground-service", "-n",
+                          "com.dilmac.tv/.OverlayService")
+        return code == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        if own_adb(adb):
+            try:
+                run_adb("kill-server", duration=10)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+
 def send_tv_text(ip: str, txt: str, cfg: dict | None = None) -> bool:
     """Test caption: where a single-row GTA subtitle sits (60 dp from the bottom if the TV app is old)."""
     import subtitler as A  # imported here to avoid a circular import
@@ -464,12 +528,19 @@ def open_remote_play() -> bool:
 
 # ---------------------------------------------------------------- translation engine
 
+def ollama_installed() -> bool:
+    root = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama"
+    return any((root / name).is_file() for name in ("ollama app.exe", "ollama.exe"))
+
+
 def check_ollama(url: str, model: str) -> Status:
     try:
         with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=1.5) as r:
             models = [m.get("name", "") for m in json.loads(r.read().decode("utf-8")).get("models", [])]
     except Exception:
-        return Status("bad", "Ollama çalışmıyor", {"running": False})
+        if not ollama_installed():
+            return Status("bad", "Ollama kurulu değil", {"running": False, "installed": False})
+        return Status("bad", "Ollama çalışmıyor", {"running": False, "installed": True})
     if model in models or f"{model}:latest" in models:
         return Status("ok", f"Yerel model hazır ({model})", {"running": True, "model": True})
     return Status("warn", f"Ollama açık ama '{model}' modeli yok", {"running": True, "model": False})
@@ -487,6 +558,78 @@ def start_ollama() -> bool:
                 os.startfile(str(p))
             return True
     return False
+
+
+OLLAMA_SETUP_URL = "https://ollama.com/download/OllamaSetup.exe"
+
+
+def _signer(path: Path) -> str | None:
+    """The subject of the file's Authenticode signature when Windows finds it valid; None otherwise."""
+    literal = str(path).replace("'", "''")
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"$s = Get-AuthenticodeSignature -LiteralPath '{literal}'; "
+             "if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }"],
+            capture_output=True, text=True, timeout=60, creationflags=_NO_WINDOW, stdin=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace")
+    except Exception:
+        return None
+    return r.stdout.strip() or None
+
+
+def install_ollama(progress, url: str = OLLAMA_SETUP_URL) -> bool:
+    """Downloads Ollama's own installer, checks that it is signed by Ollama, runs it silently (a per-user install, no
+    admin rights) and starts Ollama. progress(text) reports each step."""
+    folder = paths.DATA / "downloads"
+    setup = folder / "OllamaSetup.exe"
+    part = setup.with_suffix(".exe.part")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "Dilmac"})
+        last = 0.0
+        with urllib.request.urlopen(req, timeout=30) as r, open(part, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                done += len(chunk)
+                if time.monotonic() - last > 0.5:
+                    last = time.monotonic()
+                    progress(f"Ollama indiriliyor… %{100 * done / total:.0f}" if total
+                             else f"Ollama indiriliyor… {done / 1e6:.0f} MB")
+        os.replace(part, setup)
+    except Exception as e:
+        try:
+            part.unlink()
+        except OSError:
+            pass
+        progress(f"Ollama indirilemedi: {e}")
+        return False
+    try:
+        progress("Ollama'nın imzası denetleniyor…")
+        signer = _signer(setup)
+        if not signer or "ollama" not in signer.casefold():
+            progress("Ollama kurulum dosyasının imzası doğrulanamadı; kurulmadı.")
+            return False
+        progress("Ollama kuruluyor… (birkaç dakika sürebilir)")
+        try:
+            r = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"],
+                               timeout=15 * 60, creationflags=_NO_WINDOW, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            progress(f"Ollama kurulamadı: {e}")
+            return False
+        if r.returncode != 0 or not ollama_installed():
+            progress(f"Ollama kurulamadı (kod {r.returncode}).")
+            return False
+    finally:
+        try:
+            setup.unlink()
+        except OSError:
+            pass
+    progress("Ollama başlatılıyor…")
+    start_ollama()
+    return True
 
 
 def download_ollama(url: str, model: str, progress) -> bool:

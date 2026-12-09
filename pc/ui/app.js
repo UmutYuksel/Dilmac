@@ -37,6 +37,24 @@ function icons(root = document) {
 
 // ------------------------------------------------------------ small helpers
 
+/** "Which game are you playing?": the game picker in the message box; the choice goes to the running translator. */
+async function chooseGame(text) {
+  const shown = ask('Hangi oyunu oynuyorsun?', text, { ok: 'Bu oyun', cancel: 'Sonra' });
+  $('#dialog .card').classList.add('wide');
+  const picker = gamePicker($('#dialog-body'), (S.game_now && S.game_now.game) || S.cfg.game || '');
+  if (!await shown) return;
+  const name = picker.get();
+  if (!name) return;
+  const r = await api.choose_game(name);
+  if (r && r.error) { ask('Oyun', r.error, { cancel: false }); return; }
+  if (r && r.state) S = r.state;
+  if (!running) S.game_now = {};
+  toast(`Oyun: ${name}`);
+  renderCards();
+}
+
+const GAME_SOURCES = { lines: 'okunan satırlardan tanındı', user: 'senin seçimin', remembered: 'geçen seferki, doğrulanıyor' };
+
 function toast(text) {
   const t = $('#toast');
   t.textContent = text;
@@ -50,6 +68,8 @@ function ask(title, text, { ok = 'Tamam', cancel = 'Vazgeç' } = {}) {
   return new Promise((resolve) => {
     $('#dialog-title').textContent = title;
     $('#dialog-text').textContent = text;
+    $('#dialog-body').innerHTML = '';
+    $('#dialog .card').classList.remove('wide');
     $('#dialog-ok').textContent = ok;
     $('#dialog-cancel').textContent = cancel || '';
     $('#dialog-cancel').classList.toggle('hidden', !cancel);
@@ -129,6 +149,9 @@ function handle(e) {
     case 'restarted': setRunning(true); setRunState('Yeni ayarlarla yeniden başlatıldı', 'ok'); break;
     case 'install': onInstall(e); break;
     case 'autostart': if (!running) startStop(); break;
+    case 'state': S = e.state; renderCards(); if (page === 'settings') renderSettingsLive(); break;
+    case 'game': S.game_now = { game: e.game, source: e.source, sure: e.sure }; renderCards(); break;
+    case 'ask_game': chooseGame('Okunan satırlardan oyunu tanıyamadım. Seçersen paketi ve sözlüğü yüklenir; satırlar da o oyunun havuzuna gider.'); break;
     case 'update': S.update = { version: e.version, notes: e.notes, size_mb: e.size_mb }; renderUpdate(); break;
     case 'update_progress': $('#update-btn').textContent = `İndiriliyor… %${e.pct}`; break;
   }
@@ -137,6 +160,7 @@ function handle(e) {
 function onStatus(name) {
   if (page === 'main') renderCards();
   if (page === 'setup') refreshStep();
+  if (page === 'settings' && (name === 'ps5' || name === 'tv')) renderSettingsLive();
 }
 
 // ------------------------------------------------------------ pages
@@ -247,7 +271,8 @@ function ocrNeedsInstall(ocr) {
 function engineActions(engine) {
   const d = engine ? engine.data || {} : {};
   if (d.kind === 'opus' && d.model === false && !d.busy) return [['Modeli indir', () => adminFix('opus_download', 'Çeviri modeli', 'Bilgisayarda çalışan ücretsiz çeviri modeli (OPUS-MT, yaklaşık 475 MB) bir kez indirilecek. Devam edilsin mi?'), true]];
-  if (d.kind === 'local' && d.running === false) return [['Ollama\'yı başlat', async () => { const r = await api.fix('ollama_start'); if (r.error) ask('Ollama', r.error, { cancel: false }); }, true]];
+  if (d.kind === 'local' && d.running === false && d.installed === false && !d.busy) return [['Ollama\'yı kur', () => adminFix('ollama_install', 'Ollama', 'Ollama (yapay zekâ ile çeviri, yaklaşık 1 GB) ollama.com\'dan indirilip bu bilgisayara kurulacak. Yönetici izni gerekmez. Kurulunca modeli indir düğmesi çıkar. Devam edilsin mi?'), true]];
+  if (d.kind === 'local' && d.running === false && !d.busy) return [['Ollama\'yı başlat', async () => { const r = await api.fix('ollama_start'); if (r.error) ask('Ollama', r.error, { cancel: false }); }, true]];
   if (d.kind === 'local' && d.model === false && !d.busy) return [['Modeli indir', () => adminFix('ollama_download', 'Modeli indir', `'${S.cfg.local_model}' modeli indirilecek (birkaç GB olabilir). Devam edilsin mi?`), true]];
   return [];
 }
@@ -305,9 +330,8 @@ const STEP_UI = {
     render(p) {
       p.innerHTML = `
         <h1>PS5'i bağla</h1>
-        <p class="lead">PS5'i aç. Bilgisayar PS5'e doğrudan bağlanır ve görüntüyü kendisi alır; istersen PS Remote Play uygulamasının penceresini de kullanabilirsin.</p>
+        <p class="lead">PS5'i aç. Bilgisayar PS5'e doğrudan bağlanır ve görüntüyü kendisi alır.</p>
         <div class="check"><span class="dot" id="ps5-dot"></span><div class="grow"><div class="t" id="ps5-title">PS5 aranıyor…</div><div class="d" id="ps5-sub"></div></div><button class="small" id="ps5-search">Yeniden ara</button></div>
-        <div class="seg mt" id="conn-seg"><button data-v="direct">Doğrudan PS5 (önerilen)</button><button data-v="window">Remote Play penceresi</button></div>
         <div id="direct-box" class="mt2">
           <h3>1. PSN hesabı</h3>
           <p class="dim">Bilgisayar PS5'e bir PSN hesabıyla bağlanır. İkinci, ücretsiz bir hesap önerilir: oyunu kendi hesabınla oynamaya devam edersin. Şifren yalnız Sony'nin sayfasına gider.</p>
@@ -321,13 +345,8 @@ const STEP_UI = {
           <p class="dim">PS5'te bu hesapla <b>Ayarlar › Sistem › Uzaktan Oynatma › Cihazı Bağla</b>'yı aç ve ekrandaki 8 haneli kodu yaz. Resmi Remote Play uygulaması açıksa önce kapat.</p>
           <div class="pin" id="pin">${'<input type="text" maxlength="1" inputmode="numeric">'.repeat(8)}</div>
           <div class="row mt"><button id="pair" class="primary">Eşle</button><span id="pair-msg" class="dim"></span></div>
-        </div>
-        <div id="window-box" class="mt2">
-          <p class="dim">PS Remote Play uygulamasıyla PS5'e bağlan; oynarken pencere açık ve görünür kalmalı (küçültme).</p>
-          <div class="check"><span class="dot" id="rp-dot"></span><div class="grow"><div class="t">PS Remote Play</div><div class="d" id="rp-sub"></div></div><button class="small" id="rp-open">Aç</button><button class="small" id="rp-dl">İndir</button></div>
         </div>`;
       $('#ps5-search', p).onclick = async () => { $('#ps5-title', p).textContent = 'PS5 aranıyor…'; ST.ps5 = await api.ps5_find(); refreshStep(); };
-      for (const b of $$('#conn-seg button', p)) b.onclick = async () => { await save({ connection: b.dataset.v }, false); api.check_now(); refreshStep(); };
       const boxes = $$('#pin input', p);
       boxes.forEach((inp, i) => {
         inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(-1); if (inp.value && boxes[i + 1]) boxes[i + 1].focus(); };
@@ -364,8 +383,6 @@ const STEP_UI = {
         if (r.ok) { await refreshState(); $('#pair-msg', p).textContent = ''; toast(`PS5 eşlendi: ${r.name}`); } else $('#pair-msg', p).textContent = r.error;
         refreshStep();
       };
-      $('#rp-open', p).onclick = async () => { const r = await api.fix('remote_play_open'); if (r.error) ask('Remote Play', r.error, { cancel: false }); };
-      $('#rp-dl', p).onclick = () => api.fix('remote_play_download');
     },
     refresh(p) {
       const st = ST.ps5;
@@ -373,10 +390,6 @@ const STEP_UI = {
       $('#ps5-dot', p).className = 'dot ' + (st ? dotClass(st.level) : 'busy');
       $('#ps5-title', p).textContent = !st ? 'PS5 aranıyor…' : data.ip ? `PS5 bulundu · ${data.name || 'PS5'}` : 'PS5 bulunamadı';
       $('#ps5-sub', p).textContent = !st ? '' : data.ip ? `${data.ip}${st.level === 'warn' ? ' · bekleme modunda (bağlanınca uyanır)' : ''}` : 'PS5 açık ve bu bilgisayarla aynı ağda mı?';
-      const direct = (S.cfg.connection || 'window') === 'direct';
-      for (const b of $$('#conn-seg button', p)) b.classList.toggle('on', (b.dataset.v === 'direct') === direct);
-      $('#direct-box', p).classList.toggle('hidden', !direct);
-      $('#window-box', p).classList.toggle('hidden', direct);
       const accounts = S.accounts || [];
       $('#psn-login', p).disabled = W.signingIn;
       $('#psn-login', p).textContent = accounts.length ? 'Başka hesapla giriş yap' : 'PSN ile giriş yap';
@@ -384,13 +397,8 @@ const STEP_UI = {
       if (!W.signingIn) $('#psn-acc', p).innerHTML = accounts.length ? `<span style="color:var(--ok)">✓</span> Hesap: ${esc(accounts.join(', '))}` : '';
       $('#pair', p).disabled = W.pairing || !accounts.length;
       if (S.paired && !W.pairing) $('#pair-msg', p).innerHTML = `<span style="color:var(--ok)">✓ Eşli: ${esc(S.paired)}</span>`;
-      const rp = ST.rp || { level: 'unknown', txt: 'Denetleniyor…', data: {} };
-      $('#rp-dot', p).className = 'dot ' + dotClass(rp.level);
-      $('#rp-sub', p).textContent = rp.txt;
-      $('#rp-open', p).classList.toggle('hidden', !(rp.data && rp.data.installed));
-      $('#rp-dl', p).classList.toggle('hidden', !(rp.data && rp.data.installed === false));
     },
-    ready: () => ((S.cfg.connection || 'window') === 'direct' ? !!S.paired : (ST.rp && ST.rp.level === 'ok')),
+    ready: () => !!S.paired,
   },
 
   tv: {
@@ -425,12 +433,20 @@ const STEP_UI = {
     render(p) {
       p.innerHTML = `
         <h1>Hangi oyunu oynayacaksın?</h1>
-        <p class="lead">Türkçe altyazısı olmayan her oyunda çalışır. Paketi olan oyunlarda daha önce görülmüş satırlar hazır, özenli çeviriyle anında gelir. Altyazının ekrandaki yerini uygulama oynarken kendisi bulur.</p>
-        <div id="game-picker"></div>`;
+        <p class="lead">Türkçe altyazısı olmayan her oyunda çalışır. Dilmaç oyunu okunan altyazılardan kendisi tanır: paketi olan oyunlarda (daha önce görülmüş satırlar hazır, özenli çeviriyle anında gelir) birkaç replikte anlar, paketi olmayan bir oyunda birkaç dakika sonra sorar. Altyazının ekrandaki yerini de oynarken kendisi bulur.</p>
+        <div class="seg" id="game-mode"><button data-v="auto">Otomatik tanı (önerilen)</button><button data-v="manual">Elle seç</button></div>
+        <div id="game-picker" class="mt2"></div>`;
+      W.gameMode = S.cfg.game_mode === 'manual' ? 'manual' : 'auto';
       W.game = gamePicker($('#game-picker', p), S.cfg.game || '');
+      const draw = () => {
+        for (const b of $$('#game-mode button', p)) b.classList.toggle('on', b.dataset.v === W.gameMode);
+        $('#game-picker', p).classList.toggle('hidden', W.gameMode !== 'manual');
+      };
+      for (const b of $$('#game-mode button', p)) b.onclick = () => { W.gameMode = b.dataset.v; draw(); };
+      draw();
     },
     async leave() {
-      await save({ game: W.game.get() }, false);
+      await save(W.gameMode === 'manual' ? { game_mode: 'manual', game: W.game.get() } : { game_mode: 'auto' }, false);
       await refreshState();
     },
   },
@@ -673,8 +689,8 @@ let lastFrame = null;
 function regionEditor(root, initial, { save: withSave = true, onSaved = null } = {}) {
   let region = { ...initial };
   root.innerHTML = `
-    <div class="region-wrap" id="rw"><img id="rw-img" class="${lastFrame ? '' : 'hidden'}"><div class="empty ${lastFrame ? 'hidden' : ''}">Görüntü yok. Remote Play açıkken "Remote Play'den kare al"a bas ya da bir ekran görüntüsü aç.<br>Kırmızı çerçeve altyazının okunduğu alan; fareyle sürükleyerek yeniden çiz.</div><div class="region-box" id="rw-box"></div></div>
-    <div class="row wrap mt"><button class="small" id="rw-grab">Remote Play'den kare al</button><button class="small" id="rw-open">Resim aç…</button><button class="small" id="rw-read">Bu alanı oku</button><button class="small" id="rw-default">Varsayılan alan</button><div class="grow"></div>${withSave ? '<button class="primary" id="rw-save">Alanı kaydet</button>' : ''}</div>
+    <div class="region-wrap" id="rw"><img id="rw-img" class="${lastFrame ? '' : 'hidden'}"><div class="empty ${lastFrame ? 'hidden' : ''}">Görüntü yok. "Resim aç…" ile oyundan bir ekran görüntüsü aç.<br>Kırmızı çerçeve altyazının okunduğu alan; fareyle sürükleyerek yeniden çiz.</div><div class="region-box" id="rw-box"></div></div>
+    <div class="row wrap mt"><button class="small" id="rw-open">Resim aç…</button><button class="small" id="rw-read">Bu alanı oku</button><button class="small" id="rw-default">Varsayılan alan</button><div class="grow"></div>${withSave ? '<button class="primary" id="rw-save">Alanı kaydet</button>' : ''}</div>
     <div class="dim mt selectable" id="rw-msg"></div>`;
   const wrap = $('#rw', root), box = $('#rw-box', root), msg = $('#rw-msg', root);
   if (lastFrame) $('#rw-img', root).src = lastFrame;
@@ -705,7 +721,6 @@ function regionEditor(root, initial, { save: withSave = true, onSaved = null } =
     $('.empty', root).classList.add('hidden');
     draw();
   };
-  $('#rw-grab', root).onclick = async () => { msg.textContent = 'Görüntü alınıyor…'; setFrame(await api.grab_frame()); };
   $('#rw-open', root).onclick = async () => setFrame(await api.open_image());
   $('#rw-read', root).onclick = async () => { msg.textContent = 'Okunuyor…'; const r = await api.read_region(region); msg.textContent = r.ok ? r.txt : r.error; };
   $('#rw-default', root).onclick = () => { region = { ...S.default_region }; draw(); };
@@ -774,42 +789,49 @@ function card(id, level, value, sub) {
 function renderCards() {
   if (!S) return;
   const cfg = S.cfg;
-  const direct = (cfg.connection || 'window') === 'direct';
   const ps5 = ST.ps5 || {};
-  const rp = ST.rp || {};
-  if (direct) card('ps5', S.paired ? ps5.level : 'bad', S.paired ? 'PS5 · ' + (ps5.data && ps5.data.ip ? ps5.data.name || 'eşli' : 'bulunamadı') : 'PS5 eşlenmedi', ps5.txt || 'Denetleniyor…');
-  else card('ps5', rp.level, 'Remote Play penceresi', rp.txt || 'Denetleniyor…');
+  card('ps5', S.paired ? ps5.level : 'bad', S.paired ? 'PS5 · ' + (ps5.data && ps5.data.ip ? ps5.data.name || 'eşli' : 'bulunamadı') : 'PS5 eşlenmedi', ps5.txt || 'Denetleniyor…');
   const tv = ST.tv || {};
   card('tv', cfg.tv_ip ? tv.level : 'bad', cfg.tv_ip ? tvName(cfg.tv_type, cfg.tv_name) : 'TV seçilmedi', cfg.tv_ip ? (tv.txt || 'Denetleniyor…') : 'Tıkla ve bağla');
   const eng = ST.engine || {};
   const names = { opus: 'Bilgisayarda', local: 'Yapay zekâ (Ollama)', gemini: 'Gemini', google: 'Google Çeviri' };
   card('engine', eng.level, 'Çeviri · ' + (names[engineOf(cfg)] || ''), eng.txt || 'Denetleniyor…');
-  const g = (S.games || []).find((x) => isGame(x, cfg.game));
+  const manual = cfg.game_mode === 'manual';
+  const now = (running && S.game_now) || {};
+  const name = manual ? cfg.game : now.game || '';
+  const g = (S.games || []).find((x) => isGame(x, name));
   const facts = [g && g.lines ? `Paket: ${g.lines.toLocaleString('tr-TR')} satır` : 'Paket yok, canlı çeviri',
     cfg.region_mode === 'manual' ? 'alan elle çizildi' : 'alan otomatik'];
-  card('game', cfg.game ? 'ok' : 'warn', cfg.game ? (g ? g.title : cfg.game) : 'Oyun seçilmedi',
-    cfg.game ? facts.join(' · ') : 'Oyunu seçmek için tıkla');
+  let value, sub, level;
+  if (manual) {
+    value = name ? (g ? g.title : name) : 'Oyun seçilmedi';
+    sub = name ? 'Elle seçildi · ' + facts.join(' · ') : 'Oyunu seçmek için tıkla';
+    level = name ? 'ok' : 'warn';
+  } else if (name) {
+    value = g ? g.title : name;
+    sub = (GAME_SOURCES[now.source] || '') + ' · ' + facts.join(' · ');
+    level = now.sure ? 'ok' : 'warn';
+  } else {
+    value = 'Oyun otomatik tanınır';
+    sub = running ? 'Okunan satırlardan tanınıyor; tıkla ve kendin seç' : 'Çeviri başlayınca okunan satırlardan tanınır';
+    level = 'ok';
+  }
+  card('game', level, value, sub);
   renderProblems();
 }
 
 function renderProblems() {
   const cfg = S.cfg;
-  const direct = (cfg.connection || 'window') === 'direct';
   const rows = [];
   const add = (level, title, text, actions = []) => rows.push({ level, title, text, actions });
-  const ocr = ST.ocr, net = ST.network, eng = ST.engine, tv = ST.tv, ps5 = ST.ps5, rp = ST.rp;
+  const ocr = ST.ocr, net = ST.network, eng = ST.engine, tv = ST.tv, ps5 = ST.ps5;
   if (ocr && ocr.level !== 'ok') add(ocr.level, 'Yazı tanıma', ocr.txt, ocrNeedsInstall(ocr) ? [['Kur', () => adminFix('ocr_install', 'Yazı tanıma paketi', 'Windows\'un İngilizce yazı tanıma paketi kurulacak. Yönetici izni istenecek; kurulum birkaç dakika sürer, bitince bu satır yeşile döner.')]] : []);
   if (eng && eng.level === 'bad') add(eng.level, 'Çeviri motoru', eng.txt, engineActions(eng));
   else if (eng && eng.data && eng.data.model === false) add('warn', 'Çeviri motoru', eng.txt, engineActions(eng));
   if (!cfg.tv_ip) add('bad', 'TV', 'TV seçilmedi', [['TV\'yi bağla', () => openSetup('tv')]]);
-  else if (tv && tv.level !== 'ok' && !running) add(tv.level, 'TV', tv.txt, [['TV adımı', () => openSetup('tv')]]);
-  if (direct && !S.paired) add('bad', 'PS5', 'PS5 eşlenmedi', [['Eşle', () => openSetup('ps5')]]);
-  else if (direct && ps5 && ps5.level === 'bad') add('warn', 'PS5', ps5.txt, [['Yeniden ara', async () => { ST.ps5 = await api.ps5_find(); renderCards(); }]]);
-  if (!direct && rp && rp.level !== 'ok') {
-    const acts = rp.data && rp.data.installed ? [['Remote Play\'i aç', () => api.fix('remote_play_open')]] : [['İndir', () => api.fix('remote_play_download')]];
-    acts.push(['Doğrudan bağlan', () => openSetup('ps5')]);
-    add(rp.level, 'PS Remote Play', rp.txt, acts);
-  }
+  else if (tv && tv.level !== 'ok' && !running) add(tv.level, 'TV', tv.txt, [['TV\'yi bul', () => { openSettingsTab('tv'); settingsScanTvs(); }]]);
+  if (!S.paired) add('bad', 'PS5', 'PS5 eşlenmedi', [['Eşle', () => openSetup('ps5')]]);
+  else if (ps5 && ps5.level === 'bad') add('warn', 'PS5', ps5.txt, [['Yeniden ara', async () => { ST.ps5 = await api.ps5_find(); renderCards(); }]]);
   if (net && net.data && net.data.common && net.data.common.length) add('warn', 'Ağ profili', net.txt, [['Özel yap', () => adminFix('network_private', 'Ağ profili', 'Ağ "Özel" yapılacak (ev ağı için doğru seçim). Yönetici izni istenecek.')]]);
   const box = $('#problems');
   box.classList.toggle('hidden', !rows.length);
@@ -859,7 +881,7 @@ function onWindow(e) {
     else if (e.status === 'lost') setRunState('PS5 bağlantısı koptu, yeniden deneniyor' + (e.error ? ': ' + String(e.error).slice(0, 60) : ''), 'warn');
     else setRunState('PS5\'e bağlanılıyor', 'warn');
   } else {
-    setRunState(e.was_found ? 'Altyazı bekleniyor' : 'Remote Play penceresi bekleniyor', e.was_found ? 'ok' : 'warn');
+    setRunState(e.was_found ? 'Altyazı bekleniyor' : 'PS5 görüntüsü bekleniyor', e.was_found ? 'ok' : 'warn');
   }
 }
 
@@ -923,6 +945,8 @@ function renderSettings() {
   $('#settings-note').textContent = '';
   $('#settings-body').innerHTML = `
     <div class="card" data-tab="translate"><h3>Oyun</h3>
+      <div class="field"><span>Oyun</span><div class="seg" id="s-game_mode"><button data-v="auto">Otomatik tanı</button><button data-v="manual">Elle seç</button></div></div>
+      <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">Otomatik: oyun okunan altyazılardan tanınır, oyun değişince paketi kendiliğinden yüklenir. Tanınamazsa birkaç dakika sonra sorulur.</span></div>
       <div id="s-game-picker"></div>
     </div>
     <div class="card" data-tab="translate"><h3>Çeviri</h3>
@@ -931,8 +955,16 @@ function renderSettings() {
       <label class="field" data-engine="gemini"><span>Gemini anahtarı</span><div class="row"><input type="password" id="s-gemini_api_key" class="grow"><button class="small" id="s-show-key">Göster</button></div></label>
       <label class="field" data-engine="gemini"><span>Gemini modeli</span><input type="text" id="s-gemini_model"></label>
     </div>
+    <div class="card" data-tab="ps5"><h3>PS5</h3>
+      <div class="check"><span class="dot" id="s-ps5-dot"></span><div class="grow"><div class="t" id="s-ps5-title"></div><div class="d" id="s-ps5-sub"></div></div><button class="small" id="s-ps5-search">Yeniden ara</button></div>
+      <div class="field mt"><span>Eşleme</span><div class="row"><span id="s-ps5-paired"></span><div class="grow"></div><button class="small" id="s-ps5-pair"></button></div></div>
+      <label class="field"><span>PS5 IP adresi</span><input type="text" id="s-ps5_ip" style="width:170px"></label>
+      <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">Boş bırakılabilir: PS5 ağda kendiliğinden bulunur, adresi değişirse yenisi kaydedilir.</span></div>
+    </div>
     <div class="card" data-tab="tv"><h3>TV</h3>
-      <div class="field"><span>TV</span><div class="row"><b>${esc(c.tv_ip ? tvName(c.tv_type, c.tv_name) : 'Seçilmedi')}</b><span class="dim">${esc(c.tv_ip || '')}</span><div class="grow"></div><button class="small" id="s-change-tv">TV'yi değiştir</button></div></div>
+      <div class="check"><span class="dot" id="s-tv-dot"></span><div class="grow"><div class="t">${esc(c.tv_ip ? tvName(c.tv_type, c.tv_name) : 'TV seçilmedi')}</div><div class="d" id="s-tv-sub"></div></div><button class="small" id="s-tv-scan">Ağda ara</button></div>
+      <div class="tv-list mt hidden" id="s-tv-list"></div>
+      <div class="hint field"><span></span><span class="faint">TV'nin adresi değişirse uygulama onu ağda kendiliğinden bulur. Başka bir TV'yi ilk kez kurmak için <a id="s-change-tv">TV kurulumunu aç</a>.</span></div>
       <label class="field ${c.tv_type === 'android' ? 'hidden' : ''}"><span>HDMI girişi</span><select id="s-tv_hdmi"><option value="0">Otomatik</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
       <div class="field"><span>Yazı boyutu</span><div class="row"><input type="range" id="s-font_px" min="16" max="80" step="2"><b id="s-font_px-v"></b><button class="small" id="s-try">TV'de dene</button></div></div>
       <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">${S.base_font_px} = oyunun altyazısı kadar</span></div>
@@ -947,8 +979,6 @@ function renderSettings() {
       <label class="toggle"><input type="checkbox" id="s-share_lines"><span>Ortak havuza katkı<small>Paketlerde olmayan satırların İngilizce metni ve sesin geri çözülemeyen özeti gider; ses kaydı, görüntü ya da hesap bilgisi gitmez.${S.pack_server ? '' : ' (Sunucu ayarlı değil.)'}</small></span></label>
     </div>
     <div class="card" data-tab="adv"><h3>Gelişmiş</h3>
-      <div class="field"><span>Görüntü kaynağı</span><div class="seg" id="s-connection"><button data-v="direct">Doğrudan PS5</button><button data-v="window">Remote Play penceresi</button></div></div>
-      <label class="field"><span>PS5 IP adresi</span><input type="text" id="s-ps5_ip" style="width:170px"></label>
       <label class="field"><span>Geçiş (ms)</span><input type="number" id="s-fade_ms" min="0" max="600" step="20" style="width:110px"></label>
       <label class="field"><span>Eski satır (sn)</span><input type="number" id="s-old_line_seconds" min="0" max="8" step="0.5" style="width:110px"></label>
       <label class="field"><span>Kalma süresi (sn)</span><input type="number" id="s-linger_seconds" min="1" max="10" step="0.5" style="width:110px"></label>
@@ -972,13 +1002,20 @@ function renderSettings() {
   const engineRows = () => { const v = ($('#s-engine button.on') || {}).dataset?.v; for (const r of $$('[data-engine]')) r.classList.toggle('hidden', r.dataset.engine !== v); };
   for (const b of $$('#s-engine button')) b.addEventListener('click', engineRows);
   engineRows();
-  seg('connection', c.connection || 'window');
   seg('region_mode', c.region_mode || 'auto');
+  seg('game_mode', c.game_mode || 'auto');
+  const gameRows = () => $('#s-game-picker').classList.toggle('hidden', ($('#s-game_mode button.on') || {}).dataset?.v !== 'manual');
+  for (const b of $$('#s-game_mode button')) b.addEventListener('click', gameRows);
+  gameRows();
   const live = (id, fmt) => { const el = $('#s-' + id); const out = () => { $(`#s-${id}-v`).textContent = fmt(el.value); }; el.oninput = out; out(); };
   live('font_px', (v) => v);
   live('box_opacity', (v) => '%' + v);
   $('#s-show-key').onclick = () => { const k = $('#s-gemini_api_key'); k.type = k.type === 'password' ? 'text' : 'password'; };
   $('#s-change-tv').onclick = () => openSetup('tv');
+  $('#s-tv-scan').onclick = settingsScanTvs;
+  $('#s-ps5-search').onclick = async () => { $('#s-ps5-title').textContent = 'PS5 aranıyor…'; ST.ps5 = await api.ps5_find(); renderSettingsLive(); };
+  $('#s-ps5-pair').onclick = () => openSetup('ps5');
+  renderSettingsLive();
   $('#s-region').onclick = openRegion;
   $('#s-check-update').onclick = async () => {
     $('#s-update-note').textContent = 'Bakılıyor…';
@@ -994,9 +1031,62 @@ function renderSettings() {
   };
 }
 
+// The PS5 and TV lines of the settings, kept up to date by the status events (the rest is drawn once).
+function renderSettingsLive() {
+  if (!$('#s-ps5-dot')) return;
+  const ps5 = ST.ps5, d = (ps5 && ps5.data) || {};
+  $('#s-ps5-dot').className = 'dot ' + (ps5 ? dotClass(ps5.level) : 'busy');
+  $('#s-ps5-title').textContent = !ps5 ? 'PS5 aranıyor…' : d.ip ? `PS5 bulundu · ${d.name || 'PS5'}` : 'PS5 bulunamadı';
+  $('#s-ps5-sub').textContent = !ps5 ? '' : d.ip ? `${d.ip}${ps5.level === 'warn' ? ' · bekleme modunda (bağlanınca uyanır)' : ''}` : 'PS5 açık ve bu bilgisayarla aynı ağda mı?';
+  $('#s-ps5-paired').innerHTML = S.paired ? `<span style="color:var(--ok)">✓</span> ${esc(S.paired)}` : '<span class="dim">Eşlenmedi</span>';
+  $('#s-ps5-pair').textContent = S.paired ? 'Yeniden eşle' : 'Eşle';
+  const tv = ST.tv;
+  $('#s-tv-dot').className = 'dot ' + (!S.cfg.tv_ip ? 'bad' : tv ? dotClass(tv.level) : 'busy');
+  $('#s-tv-sub').textContent = !S.cfg.tv_ip ? 'Ağda ara ve TV\'ni seç' : `${S.cfg.tv_ip} · ${tv ? tv.txt : 'Denetleniyor…'}`;
+}
+
+async function settingsScanTvs() {
+  const list = $('#s-tv-list'), btn = $('#s-tv-scan');
+  list.classList.remove('hidden');
+  list.innerHTML = '<div class="dim">Ağ taranıyor (birkaç saniye)…</div>';
+  btn.disabled = true;
+  let rows = [];
+  try { rows = await api.scan_tvs(); } catch (e) { rows = []; }
+  btn.disabled = false;
+  if (!$('#s-tv-list')) return;
+  if (!rows.length) {
+    list.innerHTML = '<div class="dim">TV bulunamadı. TV açık ve bu bilgisayarla aynı ağda mı?</div>';
+    return;
+  }
+  list.innerHTML = rows.map((r, i) => `
+    <div class="tv ${r.ip === S.cfg.tv_ip ? 'on' : ''}" data-i="${i}">
+      <span class="badge ${r.kind}">${esc(r.label)}</span>
+      <div><div class="name">${esc(tvName(r.kind, r.name))}</div><div class="sub">${esc(r.ip)} · ${esc(r.state)}</div></div>
+    </div>`).join('');
+  for (const el of $$('.tv', list)) el.onclick = async () => {
+    const r = rows[Number(el.dataset.i)];
+    if (r.kind !== (S.cfg.tv_type || 'android') || !S.cfg.tv_ip) {
+      // another brand, or the first TV: the app has to be installed on it, which the setup's TV step does
+      W.selected = null;
+      await chooseTv(r);
+      openSetup('tv');
+      return;
+    }
+    const res = await api.select_tv(r.ip, r.kind, r.name || S.cfg.tv_name || '');
+    if (res && res.state) S = res.state;
+    toast(`TV seçildi: ${r.ip}`);
+    renderSettings();
+  };
+}
+
 // One section at a time; the log has its own tab (no Save there).
-const TABS = [['translate', 'Oyun ve çeviri'], ['tv', 'TV'], ['subs', 'Altyazılar'], ['adv', 'Gelişmiş'], ['log', 'Günlük']];
+const TABS = [['translate', 'Oyun ve çeviri'], ['ps5', 'PS5'], ['tv', 'TV'], ['subs', 'Altyazılar'], ['adv', 'Gelişmiş'], ['log', 'Günlük']];
 let settingsTab = 'translate';
+
+function openSettingsTab(tab) {
+  settingsTab = tab;
+  show('settings');
+}
 
 function renderTabs() {
   const nav = $('#settings-tabs');
@@ -1011,10 +1101,10 @@ async function saveSettings() {
   const segVal = (id) => { const on = $(`#s-${id} button.on`); return on ? on.dataset.v : undefined; };
   const num = (id) => Number($('#s-' + id).value);
   const values = {
-    game: W.settingsGame.get(), region_mode: segVal('region_mode'), engine: segVal('engine'), local_model: $('#s-local_model').value.trim(),
+    game_mode: segVal('game_mode'), ...(segVal('game_mode') === 'manual' ? { game: W.settingsGame.get() } : {}), region_mode: segVal('region_mode'), engine: segVal('engine'), local_model: $('#s-local_model').value.trim(),
     gemini_api_key: $('#s-gemini_api_key').value.trim(), gemini_model: $('#s-gemini_model').value.trim(),
     tv_hdmi: num('tv_hdmi'), font_px: num('font_px'), box_opacity: num('box_opacity') / 100, fade_ms: num('fade_ms'),
-    old_line_seconds: num('old_line_seconds'), linger_seconds: num('linger_seconds'), connection: segVal('connection'),
+    old_line_seconds: num('old_line_seconds'), linger_seconds: num('linger_seconds'),
     ps5_ip: $('#s-ps5_ip').value.trim(),
   };
   for (const k of ['show_objectives', 'split_blocks', 'speaker_colors', 'voice_recognition', 'save_frames', 'share_lines', 'update_check']) values[k] = $('#s-' + k).checked;
@@ -1038,10 +1128,11 @@ async function boot() {
   $('#open-settings').onclick = () => show('settings');
   $('#settings-back').onclick = () => show('main');
   $('#settings-save').onclick = saveSettings;
-  $('#card-ps5').onclick = () => openSetup('ps5');
-  $('#card-tv').onclick = () => openSetup('tv');
+  $('#card-ps5').onclick = () => openSettingsTab('ps5');
+  $('#card-tv').onclick = () => (S.cfg.tv_ip ? openSettingsTab('tv') : openSetup('tv'));
   $('#card-engine').onclick = () => show('settings');
-  $('#card-game').onclick = () => { settingsTab = 'translate'; show('settings'); };
+  $('#card-game').onclick = () => (S.cfg.game_mode === 'manual' ? openSettingsTab('translate')
+    : chooseGame('Dilmaç oyunu okunan satırlardan kendisi tanır. Tanıyamadıysa ya da yanlış tanıdıysa buradan seç.'));
   $('#open-log').onclick = () => api.fix('open_log');
   $('#clear-log').onclick = () => { $('#log').innerHTML = ''; };
   if (S.setup_done) show('main'); else openSetup('welcome');
@@ -1118,6 +1209,7 @@ function mockApi() {
         : kind === 'android' ? [{ ok: true, txt: 'TV ağda bulundu' }, { ok: true, txt: 'Ağ hata ayıklaması (USB hata ayıklama) açık' }, { ok: true, txt: 'Dilmaç uygulaması açık' }]
         : [{ ok: true, txt: 'TV ağda bulundu' }, { ok: true, txt: 'Developer Mode açık' }, { ok: true, txt: 'Key Server açık' }, { ok: true, txt: 'Uygulama kuruldu' }] }),
     select_tv: async (ip, kind, name) => { Object.assign(cfg, { tv_ip: ip, tv_type: kind, tv_name: name }); return { ok: true, state: state() }; },
+    choose_game: async (name) => { cfg.game = name; return { ok: true, state: state() }; },
     install_tv: async () => { for (const l of ['TV\'nin anahtarı alınıyor…', 'Paket TV\'ye gönderiliyor (14 KB)…', 'TV\'de kuruluyor…']) { await wait(500); window.py.events([{ event: 'install', line: l }]); } return { ok: true }; },
     cancel_login: async () => {},
     test_tv: async () => wait(500, { ok: true }),

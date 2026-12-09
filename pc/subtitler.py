@@ -136,7 +136,7 @@ DEFAULTS = {
     "share_voices": True,
     "pool_admin_token": "",
     "upload_clips": True,
-    "connection": "window",
+    "connection": "direct",
     "ps5_resolution": "1080p",
 }
 
@@ -219,6 +219,9 @@ def load_config() -> dict:
             cfg[k].update(v)
         else:
             cfg[k] = v
+    # Since 2026-12-09 the picture comes only straight from the PS5: the Remote Play window is no longer offered, and an
+    # older config that chose it connects directly too.
+    cfg["connection"] = "direct"
     for k in SECRET_KEYS:
         cfg[k] = secure_store.unprotect_text(cfg.get(k))
     env_key = os.environ.get("GEMINI_API_KEY")
@@ -514,28 +517,115 @@ class Track:
         self.base_en = ""       # part counted as the "old line" at the last send (to find the new part when correcting)
 
 
-async def run(cfg: dict, notify=None) -> None:
-    """Main loop. notify(event, **data): event notifications to the GUI (en, tr, clear, window, tv, ready)."""
+class RunControl:
+    """From the GUI to the running translator: the game the user picked (asked, or on the main screen)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._choice: str | None = None
+
+    def choose(self, game: str) -> None:
+        with self._lock:
+            self._choice = game.strip()
+
+    def take(self) -> str | None:
+        with self._lock:
+            choice, self._choice = self._choice, None
+        return choice
+
+
+HELD_MAX = 3000  # lines read while the game is not sure, kept for the pool until it is
+
+
+def game_state(sense) -> dict:
+    """The game for the GUI: its title, where it comes from and whether it is sure."""
+    return {"game": sense.title or "", "source": sense.source or "", "sure": sense.sure}
+
+
+def remember_game(game: str) -> None:
+    """The recognized or chosen game is the next session's first guess (auto mode)."""
+    try:
+        user = user_config()
+        if user.get("game") != game:
+            user["game"] = game
+            save_config(user)
+    except (OSError, ValueError):
+        pass
+
+
+async def run(cfg: dict, notify=None, control: RunControl | None = None) -> None:
+    """Main loop. notify(event, **data): event notifications to the GUI (en, tr, clear, window, tv, ready, game,
+    ask_game). The connections (pack server, shared pool, PS5 stream, game audio) are made once; the game's own parts
+    (glossary, pack, translator, voice profiles, subtitle area) are made again when another game is recognized or
+    chosen, without dropping the PS5 stream."""
     notify = notify or (lambda *a, **k: None)
+    control = control or RunControl()
     if not cfg["tv_ip"]:
         raise ConfigError("TV IP adresi boş. TV uygulamasının ekranında yazan IP adresini gir.")
     if cfg.get("engine") == "gemini" and not cfg["gemini_api_key"] and not cfg.get("google_only"):
         raise ConfigError("Gemini seçili ama API anahtarı yok. Anahtarı gir ya da yerel modeli seç.")
-
-    glossary, lexicon = make_parts(cfg)
-    layout = make_layout(cfg, glossary)
-    reader = O.Reader(make_ocr_engine(), lexicon, float(cfg.get("ocr_scale") or 0), layout)
+    import game_sense
     import pack_server
 
     try:  # new packs from the pack server first (every start; nothing if no server is set)
         await asyncio.to_thread(pack_server.sync_packs, cfg, log)
     except Exception as e:
         log(f"Paket sunucusuna bakılamadı ({e}); eldeki paketlerle devam ediliyor.")
-    line_pool = pack_server.LinePool(cfg, log)
-    clip_uploader = pack_server.ClipUploader(cfg, log)  # our own PCs: every clip's voice vectors go to the server
+    manual = cfg.get("game_mode", "auto") == "manual"
+    index = await asyncio.to_thread(game_sense.PackIndex.build)
+    sense = game_sense.GameSense(index, cfg.get("game") or "", chosen=manual)
+    if manual:
+        log(f"Oyun elle seçildi: {sense.title or '—'}.")
+    else:
+        log(f"Oyun okunan satırlardan tanınacak ({len(index.games)} oyunun paketi var)"
+            + (f"; geçen seferki: {sense.title}" if sense.title else "") + ".")
+    notify("game", **game_state(sense))
+    shared = {"line_pool": pack_server.LinePool(cfg, log),
+              # our own PCs: every clip's voice vectors go to the server
+              "clip_uploader": pack_server.ClipUploader(cfg, log),
+              "sense": sense, "control": control, "held": [], "audio_buffer": None, "ps5": None}
+    if cfg.get("connection") == "direct":
+        if not cfg.get("ps5_ip"):
+            raise ConfigError("Doğrudan bağlantı için PS5 IP adresi gerekli (Ayarlar > PS5 IP adresi).")
+        from ps5_direct import PS5Stream, is_paired, attach_log
+
+        attach_log(log)
+        if not is_paired():
+            raise ConfigError("PS5 henüz eşlenmedi. Ayarlar'daki PS5 bölümünden ya da kurulumun PS5 adımından eşle.")
+        if cfg.get("voice_recognition", True):
+            from audio import AudioBuffer
+
+            shared["audio_buffer"] = AudioBuffer()
+        shared["ps5"] = PS5Stream(cfg["ps5_ip"], str(cfg.get("ps5_resolution") or "1080p"), log=log,
+                                  audio=shared["audio_buffer"])
+        shared["ps5"].start()
+        log("PS5'e doğrudan bağlanılıyor (Remote Play uygulaması gerekmez; açıksa kapat)...")
+    game = sense.title or ""
+    try:
+        while True:
+            game = await _play(dict(cfg, game=game), notify, shared)
+    finally:
+        if shared["ps5"] is not None:
+            await asyncio.to_thread(shared["ps5"].stop)
+        await asyncio.to_thread(shared["line_pool"].close)
+        await asyncio.to_thread(shared["clip_uploader"].close)
+
+
+async def _play(cfg: dict, notify, shared: dict) -> str:
+    """One game's translation: runs until another game is recognized or chosen and returns its title ("" when the
+    game is no longer known)."""
+    import game_sense
+
+    glossary, lexicon = make_parts(cfg)
+    layout = make_layout(cfg, glossary)
+    reader = O.Reader(make_ocr_engine(), lexicon, float(cfg.get("ocr_scale") or 0), layout)
+    line_pool, clip_uploader = shared["line_pool"], shared["clip_uploader"]
+    sense, control, held = shared["sense"], shared["control"], shared["held"]
     pack_ = make_pack(cfg, glossary)
     game_name = glossary.game_title if glossary else (cfg.get("game") or "")
-    audio_buffer = None   # game audio in direct mode (audio.AudioBuffer)
+    loaded_key = game_sense.game_key(game_name)
+    switch_to: list[str | None] = [None]   # set when another game is recognized or chosen
+    audio_buffer = shared["audio_buffer"]   # game audio in direct mode (audio.AudioBuffer)
     recognizer = None       # speaker recognition by voice (audio.SpeakerRecognizer; if the model and sherpa-onnx are there)
     translator = Translator(cfg, glossary, log=log, pack_=pack_)
     log(f"Oyun sözlüğü: {glossary.game_title} ({len(glossary.keep_names)} ad)" if glossary else "Oyun sözlüğü yok (ayarlarda 'Oyun').")
@@ -626,11 +716,41 @@ async def run(cfg: dict, notify=None) -> None:
         """Every translated line goes to pc/lines/<day>.jsonl (the game pack is made from it; independent of save_frames,
         always on)."""
         append_record(time.strftime("%Y-%m-%d") + ".jsonl",
-              {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "game": glossary.game_title if glossary else cfg.get("game", ""),
+              {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "game": sense.pool_game,
                "track": track.name, "en": full_, "part": piece_, "tr": tr, "source": source, "ms": round(ms)},
               paths.LINES_DIR)
-        if tr != "-":  # lines no pack had go to the shared pool (if on)
-            line_pool.add(glossary.game_title if glossary else cfg.get("game", ""), full_, track.name, source)
+        if tr != "-":  # lines no pack had go to the shared pool (if on), under the game only when it is sure
+            if sense.pool_game:
+                line_pool.add(sense.pool_game, full_, track.name, source)
+            elif len(held) < HELD_MAX:
+                held.append((full_, track.name, source))
+
+    def game_event(event: str | None) -> None:
+        """What the read lines (or the user) said about the game."""
+        if event is None:
+            return
+        if event in ("recognized", "confirmed", "chosen") and sense.pool_game:
+            for en, track_name, source in held:
+                line_pool.add(sense.pool_game, en, track_name, source)
+            if held:
+                log(f"Oyun belli olana kadar bekletilen {len(held)} satır {sense.pool_game} için havuza eklendi.")
+            held.clear()
+            if not cfg.get("game_mode", "auto") == "manual":
+                remember_game(sense.title or "")
+        if event == "recognized":
+            log(f"Oyun okunan satırlardan tanındı: {sense.title}.")
+        elif event == "confirmed":
+            log(f"Oyun doğrulandı: {sense.title} (okunan satırlar paketinde).")
+        elif event == "unsure":
+            log(f"Bir dakikadır {sense.title} paketinden satır gelmiyor; oyun değişmiş olabilir. "
+                "Satırlar oyun belli olana kadar havuza gönderilmiyor.")
+        elif event == "dropped":
+            log("Okunan satırlar başka bir oyunun paketinde; oyun artık bilinmiyor.")
+        elif event == "chosen":
+            log(f"Oyun seçildi: {sense.title}.")
+        notify("game", **game_state(sense))
+        if (sense.key or "") != loaded_key:
+            switch_to[0] = sense.title or ""
 
     def save_frames(img, reading: O.Reading) -> None:
         name = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
@@ -735,6 +855,8 @@ async def run(cfg: dict, notify=None) -> None:
             log(f"{label} {to_translate}   ({reading.prep} {reading.timings}, {decision.wait_ms:.0f} ms bekledi)")
             if save:
                 save_frames(img, reading)
+            if decision.kind == "send":
+                game_event(sense.note(full_))
             if audio_buffer is not None and track.name == "speech" and decision.kind == "send":
                 audio_clip(track, to_translate, time.monotonic() - decision.wait_ms / 1000)
             start(track, full_, to_translate, new, decision.wait_ms)
@@ -959,8 +1081,8 @@ async def run(cfg: dict, notify=None) -> None:
                 await asyncio.sleep(max(0.0, t_first + RECOGNIZE_AFTER - time.monotonic()) + 0.1)
                 v = await recognize(t_first + RECOGNIZE_AFTER)
                 if v is not None and known:
-                    if recognizer.learn(known, v):
-                        line_pool.add_voice(glossary.game_title if glossary else cfg.get("game", ""), known, v)
+                    if recognizer.learn(known, v) and sense.pool_game:
+                        line_pool.add_voice(sense.pool_game, known, v)
                 elif v is not None:
                     voice_speaker, similarity, margin = recognizer.speaker(v)
                     if voice_speaker:
@@ -991,7 +1113,7 @@ async def run(cfg: dict, notify=None) -> None:
                 log(f"Ses parçası kaydedilemedi: {e}")
                 return
             now_ = time.monotonic()
-            record = {"file": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "game": game_name, "en": en,
+            record = {"file": name, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "game": sense.pool_game, "en": en,
                      "speaker": known, "loudness": round(S.loudness(mono)),
                      # clip start = CLIP_BEFORE before first seen; how long after first seen the next line started
                      "first": round(time.time() - (now_ - t_first), 3), "lead": CLIP_BEFORE,
@@ -1006,45 +1128,41 @@ async def run(cfg: dict, notify=None) -> None:
                 except Exception as e:
                     log(f"Ses vektörü çıkarılamadı: {e}")
                     clip = None
-                clip_uploader.add(game_name, clip)
+                clip_uploader.add(sense.pool_game, clip)  # nothing while the game is not sure
 
         task = asyncio.create_task(job())
         pending.add(task)
         task.add_done_callback(pending.discard)
 
     hwnd = None
-    ps5 = None          # direct PS5 stream (instead of the Remote Play window)
+    ps5 = shared["ps5"]          # direct PS5 stream (made once in run(), kept across games)
     ps5_status = ""
-    if cfg.get("connection") == "direct":
-        if not cfg.get("ps5_ip"):
-            raise ConfigError("Doğrudan bağlantı için PS5 IP adresi gerekli (Ayarlar > PS5 IP adresi).")
-        from ps5_direct import PS5Stream, is_paired, attach_log
+    if audio_buffer is not None and game_name:
+        try:
+            from audio import SpeakerRecognizer
 
-        attach_log(log)
-        if not is_paired():
-            raise ConfigError("PS5 henüz eşlenmedi. Bağlantılar'daki PS5 satırında 'Eşle' ile eşle ya da Ayarlar'dan "
-                             "görüntü kaynağını 'Remote Play penceresi' yap.")
-        if cfg.get("voice_recognition", True):
-            from audio import AudioBuffer
-
-            audio_buffer = AudioBuffer()
-            try:
-                from audio import SpeakerRecognizer
-
-                recognizer = SpeakerRecognizer.open(paths.VOICES, game_name)
-            except Exception as e:
-                log(f"Sesten tanıma açılamadı: {e}")
-            if recognizer is not None:
-                log("Konuşanı sesinden tanıma açık; ses profilleri: " + (recognizer.summary() or "henüz yok (paketteki "
-                    "etiketli repliklerden öğrenilecek)") + ".")
-        ps5 = PS5Stream(cfg["ps5_ip"], str(cfg.get("ps5_resolution") or "1080p"), log=log, audio=audio_buffer)
-        ps5.start()
-        log("PS5'e doğrudan bağlanılıyor (Remote Play uygulaması gerekmez; açıksa kapat)...")
+            recognizer = SpeakerRecognizer.open(paths.VOICES, game_name)
+        except Exception as e:
+            log(f"Sesten tanıma açılamadı: {e}")
+        if recognizer is not None:
+            log("Konuşanı sesinden tanıma açık; ses profilleri: " + (recognizer.summary() or "henüz yok (paketteki "
+                "etiketli repliklerden öğrenilecek)") + ".")
     log("Çalışıyor." if _log_hook else "Çalışıyor. Durdurmak için Ctrl+C.")
     interval = cfg["interval_ms"] / 1000
     try:
         while True:
             started = time.perf_counter()
+            choice = control.take()
+            if choice is not None and choice != (sense.title or ""):
+                sense.choose(choice)
+                game_event("chosen")
+            if sense.should_ask():
+                log("Oyun okunan satırlardan tanınamadı; hangi oyunu oynadığın soruluyor.")
+                notify("ask_game")
+            if switch_to[0] is not None:
+                log(f"Oyun değişti: {game_name or 'bilinmiyor'} → {switch_to[0] or 'bilinmiyor'}; "
+                    "oyunun paketi ve sözlüğü yükleniyor.")
+                return switch_to[0]
             if ps5 is not None:
                 # Direct PS5: the frame comes from its own stream (no window).
                 if ps5.status != ps5_status:
@@ -1116,8 +1234,6 @@ async def run(cfg: dict, notify=None) -> None:
             t.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
-        if ps5 is not None:
-            await asyncio.to_thread(ps5.stop)
         if recognizer is not None:
             try:
                 recognizer.save()  # voice profiles learned while playing
@@ -1125,8 +1241,6 @@ async def run(cfg: dict, notify=None) -> None:
                 log(f"Ses profilleri kaydedilemedi: {e}")
         tv.close()
         translator.save()
-        await asyncio.to_thread(line_pool.close)
-        await asyncio.to_thread(clip_uploader.close)
 
 
 # ---------------------------------------------------------------- test commands

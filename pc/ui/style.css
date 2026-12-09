@@ -271,6 +271,7 @@ pre .err { color: #f0909e; }
 .overlay { position: fixed; inset: 0; background: rgba(6, 6, 9, 0.72); backdrop-filter: blur(3px); display: grid; place-items: center; z-index: 10; }
 .overlay > .card { width: min(1000px, calc(100vw - 60px)); max-height: calc(100vh - 60px); overflow-y: auto; padding: 24px 26px; background: var(--panel); }
 #dialog > .card { width: min(520px, calc(100vw - 60px)); }
+#dialog > .card.wide { width: min(860px, calc(100vw - 60px)); }
 #dialog p { white-space: pre-wrap; }
 #toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--panel3); border: 1px solid var(--line); padding: 12px 20px; border-radius: 12px; opacity: 0; transition: opacity 200ms; pointer-events: none; z-index: 20; }
 #toast.on { opacity: 1; }

@@ -44,6 +44,7 @@ SETTING_KEYS = {
     "font_px": int, "box_opacity": float, "fade_ms": int, "old_line_seconds": float, "linger_seconds": float,
     "show_objectives": bool, "split_blocks": bool, "speaker_colors": bool, "voice_recognition": bool,
     "save_frames": bool, "tv_name": str, "share_lines": bool, "update_check": bool, "region_mode": str,
+    "game_mode": str,
 }
 
 _pack_info_cache = {}  # path -> (modification time, (game, lines, voice profiles))
@@ -174,17 +175,27 @@ class Runner:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.task: asyncio.Task | None = None
         self.on_stopped = None
+        self.control = A.RunControl()
+        self.game: dict = {}   # the running session's game (the last "game" event)
 
     @property
     def running(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
 
+    def _notify(self, event: str, **d) -> None:
+        if event == "game":
+            self.game = d
+        self.bridge.emit(event, **d)
+
     def start(self, cfg: dict) -> None:
+        self.control = A.RunControl()
+        self.game = {}
+
         def run_():
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             self.loop = loop
-            self.task = loop.create_task(A.run(cfg, notify=lambda event, **d: self.bridge.emit(event, **d)))
+            self.task = loop.create_task(A.run(cfg, notify=self._notify, control=self.control))
             try:
                 loop.run_until_complete(self.task)
             except asyncio.CancelledError:
@@ -222,16 +233,22 @@ class Api:
         self._statuses: dict[str, dict] = {}
         self._check_event = threading.Event()
         self._ps5_last = 0.0
-        self._slow_last = 0.0
+        self._slow_event = threading.Event()
         self._frame = None          # the picture shown in the subtitle area editor (PIL image)
         self._login_stop = threading.Event()
         self._install_lock = threading.Lock()
         self._ocr_installing = False
+        self._ollama_installing = False
+        self._tv_busy = False           # a TV follow-up (MAC, network scan, app start) is running
+        self._tv_scan_last = -1e9
+        self._tv_wake_last = -1e9
+        self._tv_mac_ip = ""            # the address whose MAC is already remembered
         self._update: updater.Update | None = None
         self._update_busy = False
         if start_checker:
             A.log_hook(lambda line: bridge.emit("log", line=line))
             threading.Thread(target=self._checker, daemon=True, name="checker").start()
+            threading.Thread(target=self._slow_checker, daemon=True, name="slow-checker").start()
             threading.Thread(target=self._sync_packs, daemon=True, name="pack-sync").start()
             threading.Thread(target=self._update_loop, daemon=True, name="updates").start()
 
@@ -244,6 +261,7 @@ class Api:
             "update": self._update.as_dict() if self._update else None,
             "can_update": bool(updater.install_kind()),
             "cfg": {k: cfg.get(k) for k in list(SETTING_KEYS) + ["region", "setup_done", "google_only"]},
+            "game_now": self._runner.game if self._runner.running else {},
             "font_px": A.font_px(cfg),
             "setup_done": bool(cfg.get("setup_done", bool(cfg.get("tv_ip")))),
             "running": self._runner.running,
@@ -338,6 +356,19 @@ class Api:
         self._runner.stop()
         return {"ok": True}
 
+    def choose_game(self, name: str) -> dict:
+        """The user said which game is being played (asked, or on the main screen). While translating it takes over
+        at once (the game's pack and glossary are loaded); it is also the next session's first guess."""
+        name = str(name or "").strip()[:120]
+        if not name:
+            return {"ok": False, "error": "Oyunun adını yaz ya da listeden seç."}
+        user = A.user_config()
+        user["game"] = name
+        A.save_config(user)
+        if self._runner.running:
+            self._runner.control.choose(name)
+        return {"ok": True, "state": self.state()}
+
     def _after_stop(self) -> None:
         if self._restart and not self._closing:
             self._restart = False
@@ -425,7 +456,7 @@ class Api:
         if ps5:
             self._ps5_last = 0.0
         if slow:
-            self._slow_last = 0.0
+            self._slow_event.set()
         self._check_event.set()
 
     def _set_status(self, name: str, status: B.Status) -> None:
@@ -444,22 +475,95 @@ class Api:
         while not self._closing:
             cfg = A.load_config()
             now = time.monotonic()
-            slow = now - self._slow_last > 300
             line("rp", self._rp_status, cfg)
-            line("engine", self._engine_status, cfg)
-            if slow:
-                self._slow_last = now
-                if not self._ocr_installing:  # while installing, _watch_ocr_install owns this line
-                    line("ocr", B.check_ocr)
+            if not self._ollama_installing:  # while installing, the install job owns this line
+                line("engine", self._engine_status, cfg)
             if not self._runner.running or "tv" not in self._statuses:
                 line("tv", B.check_tv, cfg.get("tv_ip", ""), cfg.get("tv_type", "android"))
+                self._tv_followup(cfg)
             if now - self._ps5_last > 15:
                 self._ps5_last = now
                 line("ps5", self._ps5_status, cfg)
-            if slow:
-                line("network", B.network_profile)
             self._check_event.wait(4)
             self._check_event.clear()
+
+    def _tv_followup(self, cfg: dict) -> None:
+        """After the TV check, in the background: the TV's MAC address remembered while it answers; the TV looked for
+        on the network when it is not at its saved address (the router gave it a new one); the Android TV app
+        started when the TV is on but the app is not running (back from standby)."""
+        ip = cfg.get("tv_ip", "")
+        status = self._statuses.get("tv") or {}
+        level = status.get("level")
+        if not ip or self._tv_busy:
+            return
+        now = time.monotonic()
+        job = None
+        if level == "ok" and self._tv_mac_ip != ip:
+            def job():
+                mac = B.arp_macs().get(ip)
+                if mac:
+                    self._tv_mac_ip = ip
+                    user = A.user_config()
+                    if user.get("tv_ip") == ip and user.get("tv_mac") != mac:
+                        user["tv_mac"] = mac
+                        A.save_config(user)
+        elif level == "bad" and now - self._tv_scan_last > 60:
+            self._tv_scan_last = now
+
+            def job():
+                found = B.relocate_tv(cfg)
+                user = A.user_config()
+                if found is None or user.get("tv_ip") != ip:
+                    return
+                A.log(f"TV'nin adresi değişmiş ({ip} → {found['ip']}); yeni adres kaydedildi.")
+                user["tv_ip"] = found["ip"]
+                A.save_config(user)
+                self._bridge.emit("state", state=self.state())
+                self.check_now()
+        elif level == "warn" and cfg.get("tv_type", "android") == "android" and now - self._tv_wake_last > 60:
+            self._tv_wake_last = now
+
+            def job():
+                if B.wake_tv_app(ip):
+                    A.log("TV'deki Dilmaç uygulaması başlatıldı.")
+                    time.sleep(2)
+                    self.check_now()
+        if job is None:
+            return
+        self._tv_busy = True
+
+        def run():
+            try:
+                job()
+            except Exception as e:
+                A.log(f"TV denetimi: {e}")
+            finally:
+                self._tv_busy = False
+        threading.Thread(target=run, daemon=True, name="tv-followup").start()
+
+    def _slow_checker(self) -> None:
+        """The OCR package and the network profile, at start and every 5 minutes (or when asked). Their own thread,
+        each check in parallel: on a fresh Windows the first PowerShell start alone takes many seconds, and in the
+        main loop they waited behind the TV and PS5 searches."""
+        def line(name, fn):
+            try:
+                s = fn()
+            except Exception as e:
+                s = B.Status("unknown", f"Denetlenemedi ({e})")
+            if name == "ocr" and self._ocr_installing:  # while installing, _watch_ocr_install owns this line
+                return
+            self._set_status(name, s)
+
+        while not self._closing:
+            jobs = [threading.Thread(target=line, args=("network", B.network_profile), daemon=True)]
+            if not self._ocr_installing:
+                jobs.append(threading.Thread(target=line, args=("ocr", B.check_ocr), daemon=True))
+            for j in jobs:
+                j.start()
+            for j in jobs:
+                j.join()
+            self._slow_event.wait(300)
+            self._slow_event.clear()
 
     def _ps5_status(self, cfg) -> B.Status:
         s = B.find_ps5(cfg.get("ps5_ip", ""))
@@ -514,6 +618,34 @@ class Api:
             ok = B.start_ollama()
             threading.Timer(2.5, self.check_now).start()
             return {"ok": ok, "error": None if ok else "Ollama kurulu değil. ollama.com adresinden kurabilirsin."}
+        if action == "ollama_install":
+            if self._ollama_installing:
+                return {"ok": True}
+            self._ollama_installing = True
+
+            def job():
+                last = [""]
+
+                def progress(m):
+                    last[0] = m
+                    self._set_status("engine", B.Status("busy", m, {"kind": "local", "busy": True}))
+                ok = False
+                try:
+                    ok = B.install_ollama(progress)
+                    A.log("Ollama kuruldu." if ok else f"Ollama kurulamadı: {last[0]}")
+                    if ok:  # the server takes a few seconds to answer after it starts
+                        url = cfg.get("local_url", "http://127.0.0.1:11434")
+                        for _ in range(30):
+                            if B.check_ollama(url, cfg.get("local_model", "")).data_.get("running"):
+                                break
+                            time.sleep(1)
+                except Exception as e:
+                    A.log(f"Ollama kurulamadı: {e}")
+                finally:
+                    self._ollama_installing = False
+                self.check_now()
+            threading.Thread(target=job, daemon=True, name="ollama-install").start()
+            return {"ok": True}
         if action == "ollama_download":
             def job():
                 B.download_ollama(cfg.get("local_url", "http://127.0.0.1:11434"), cfg.get("local_model", ""),
@@ -740,6 +872,10 @@ class Api:
         return out
 
     def select_tv(self, ip: str, kind: str, name: str = "") -> dict:
+        user = A.user_config()
+        if user.get("tv_ip") != ip and "tv_mac" in user:  # another TV (or one the user moved): its MAC is learned again
+            del user["tv_mac"]
+            A.save_config(user)
         return self.save_settings({"tv_ip": ip, "tv_type": kind if kind in TV_KINDS else "android",
                                    "tv_name": name}, restart=True)
 
@@ -855,9 +991,7 @@ class Api:
         import ocr as O
 
         if self._frame is None:
-            got = self.grab_frame()
-            if not got.get("ok"):
-                return got
+            return {"ok": False, "error": "Görüntü yok. Önce \"Resim aç…\" ile oyundan bir ekran görüntüsü aç."}
         cfg = A.load_config()
         cfg["region"] = {k: float(region[k]) for k in ("left", "top", "width", "height")}
         frame = self._frame

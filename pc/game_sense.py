@@ -1,0 +1,171 @@
+"""Which game is being played, from the lines read on screen.
+
+The PS5 does not say which game runs: its discovery answer has empty running-app-name / running-app-titleid fields,
+on the home screen and in a game alike (tested on 2026-12-09 with GTA VI and AC Origins). So the game is recognized from
+the subtitles: a line that is in only one game's packs points to that game, and when READ_WINDOW recent lines hold
+THRESHOLD such lines of one game, that game is being played. A game that stops getting its own lines while another
+game's lines come in is dropped (the player switched to a game without a pack).
+
+Until the game is known for sure (recognized from the lines, chosen by the user or answered when asked) the lines are
+not given to the shared pool under any game: a game remembered from the last session may not be the one being played.
+"""
+from __future__ import annotations
+
+import collections
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import paths
+import textutil as M
+from pack import HASHED, line_hash
+
+READ_WINDOW = 20      # recent lines looked at
+THRESHOLD = 5         # of them in one game's packs only: that game
+STALE_S = 60.0        # the recognized game had no line of its own for this long...
+OTHER_VOTES = 3       # ...and this many lines of another game came: it is dropped
+ASK_AFTER_S = 120.0   # the game still unknown this long after the start: the user is asked once
+OCR_MIN = 8           # the OCR key is used from this length (a short piece could be any game's)
+# Only a line this long tells the game: "Let's go.", "Hey girls!", "What are you doing?" are in every game's script, so
+# with GTA VI the only game with a pack, AC Origins' common lines would make it GTA VI.
+MIN_WORDS, MIN_CHARS = 5, 24
+
+
+def game_key(title: str) -> str:
+    return M.text_key(title)
+
+
+@dataclass
+class PackIndex:
+    """line hash -> the only game whose packs have the line (lines of several games are left out)."""
+    games: dict[str, str] = field(default_factory=dict)    # game key -> title
+    lines: dict[str, str] = field(default_factory=dict)    # line hash -> game key
+
+    @classmethod
+    def build(cls, dirs: list[Path] | None = None) -> "PackIndex":
+        owners: dict[str, set[str]] = collections.defaultdict(set)
+        games: dict[str, str] = {}
+        for d in paths.pack_dirs() if dirs is None else dirs:
+            for f in sorted(d.glob("*.json")):
+                try:
+                    data = json.loads(f.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                title = str(data.get("game") or "").strip()
+                gk = game_key(title)
+                if not gk or not isinstance(data, dict):
+                    continue
+                hashes: set[str] = set()
+                if data.get("format") == HASHED:
+                    hashes.update(data.get("h") or {})
+                    hashes.update(data.get("o") or {})
+                for en in data.get("lines") or {}:
+                    if not isinstance(en, str):
+                        continue
+                    k = M.text_key(en)
+                    if k:
+                        hashes.add(line_hash(k))
+                    ok = M.ocr_key(en)
+                    if len(ok) >= OCR_MIN:
+                        hashes.add(line_hash(ok))
+                if hashes:
+                    games.setdefault(gk, title)
+                    for h in hashes:
+                        owners[h].add(gk)
+        return cls(games, {h: next(iter(g)) for h, g in owners.items() if len(g) == 1})
+
+    def game_of(self, text: str) -> str | None:
+        """The game key of a read line when only one game's packs have it; None otherwise (and for a short, common
+        line)."""
+        k = M.text_key(text)
+        if len(k) < MIN_CHARS or len(M.normalize_text(text).split()) < MIN_WORDS:
+            return None
+        g = self.lines.get(line_hash(k))
+        if g is None:
+            ok = M.ocr_key(text)
+            if len(ok) >= OCR_MIN:
+                g = self.lines.get(line_hash(ok))
+        return g
+
+    def title(self, key: str | None) -> str | None:
+        return self.games.get(key) if key else None
+
+
+class GameSense:
+    """The game of this translation session. note() each read line; it returns what changed:
+    "recognized" (a game is known now, or another one), "confirmed" (the remembered game was right), "unsure" (the
+    game recognized from the lines got none of its lines for a while: maybe another game without a pack is played now;
+    it stays loaded but its lines are held back from the pool), "dropped" (another game's lines come instead) or None.
+
+    source: where the game comes from: "user" (chosen; never changed by the lines), "lines" (recognized), "remembered"
+    (the last session's game, not sure yet) or None (unknown)."""
+
+    def __init__(self, index: PackIndex, game: str = "", chosen: bool = False, clock=time.monotonic):
+        self.index = index
+        self.clock = clock
+        self.started = clock()
+        self.recent: collections.deque[str | None] = collections.deque(maxlen=READ_WINDOW)
+        self.key = game_key(game) or None
+        self.title = (game or "").strip() or None
+        self.source = None if self.key is None else "user" if chosen else "remembered"
+        self.sure = self.source == "user"
+        self.own_at = self.started
+        self.others: collections.Counter[str] = collections.Counter()
+        self.asked = False
+
+    def note(self, text: str) -> str | None:
+        if self.source == "user":
+            return None
+        g = self.index.game_of(text)
+        self.recent.append(g)
+        now = self.clock()
+        if g is not None and g == self.key:
+            self.own_at = now
+            self.others.clear()
+            if not self.sure and self.recent.count(g) >= THRESHOLD:
+                self.sure, self.source = True, "lines"
+                return "confirmed"
+            return None
+        if g is not None and self.recent.count(g) >= THRESHOLD:
+            self.key, self.title, self.sure, self.source = g, self.index.title(g) or g, True, "lines"
+            self.own_at = now
+            self.others.clear()
+            return "recognized"
+        if self.key is None:
+            return None
+        stale = now - self.own_at >= STALE_S
+        if g is not None:
+            self.others[g] += 1
+            if stale and self.others[g] >= OTHER_VOTES:
+                self.key = self.title = self.source = None
+                self.sure = False
+                self.others.clear()
+                return "dropped"
+        if (self.sure and stale and len(self.recent) == READ_WINDOW
+                and self.key not in self.recent):
+            self.sure = False
+            return "unsure"
+        return None
+
+    def choose(self, title: str) -> None:
+        """The user said which game it is (asked, or picked on the main screen): kept for the session."""
+        self.title = title.strip() or None
+        self.key = game_key(title) or None
+        self.source = "user" if self.key else None
+        self.sure = self.key is not None
+        self.own_at = self.clock()
+        self.others.clear()
+        self.asked = True
+
+    def should_ask(self) -> bool:
+        """Once a session: the game is not known for sure ASK_AFTER_S after the start."""
+        if self.asked or self.sure or self.clock() - self.started < ASK_AFTER_S:
+            return False
+        self.asked = True
+        return True
+
+    @property
+    def pool_game(self) -> str:
+        """The game the shared pool gets the lines under: only a game known for sure."""
+        return self.title if self.sure and self.title else ""

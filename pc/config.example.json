@@ -9,5 +9,5 @@
   "font_size": 30,
   "bottom_margin": 60,
   "save_frames": false,
-  "connection": "window"
+  "connection": "direct"
 }
