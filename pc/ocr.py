@@ -275,10 +275,64 @@ ASPECT = 16 / 9  # aspect ratio of the game picture: to compare horizontal and v
 
 
 def _merge(pieces: list[OcrLine]) -> OcrLine:
+    """Pieces at one height as one row. Pieces further apart than a word space are joined with a tab: two columns of a
+    table ("Wood Type :" ... "Aspen"); joined() turns it into a space, table_rows() into "label: value"."""
     x0, y0 = min(p.x for p in pieces), min(p.y for p in pieces)
     x1, y1 = max(p.x + p.w for p in pieces), max(p.y + p.h for p in pieces)
     words = [wd for p in pieces for wd in p.words] if all(p.words for p in pieces) else []
-    return OcrLine(" ".join(p.txt.strip() for p in pieces), x0, y0, x1 - x0, y1 - y0, words)
+    txt = pieces[0].txt.strip()
+    for a, b in zip(pieces, pieces[1:]):
+        wide = (b.x - (a.x + a.w)) * ASPECT > COLUMN_GAP * max(a.h, b.h)
+        txt += ("\t" if wide else " ") + b.txt.strip()
+    return OcrLine(txt, x0, y0, x1 - x0, y1 - y0, words)
+
+
+# A gap between two pieces of a row wider than this many text heights separates two columns (a word space is ~0.3).
+COLUMN_GAP = 1.2
+# A table row: "Wood Type: Aspen" (a short label, a colon, a short value that is not a sentence).
+_LABEL_ROW = re.compile(r"^([A-Za-z][A-Za-z'’\- ]{0,30}?)\s*[:;]\s*(\S.*)$")
+_SENTENCE_END = re.compile(r"[.!?…]['\"”’)]*$")
+
+
+def _cells(txt: str) -> tuple[str, str] | None:
+    """(label, value) of a table row, or None. Two columns (a tab between them) or "Label: value"; the label is at most
+    four words and the value at most eight, not a sentence: "Burak Cakir: Lumos!" and "Andrew Larson: Absolutely." are
+    lines, not table rows."""
+    t = txt.replace(SPEAKER_BREAK, " ").strip()
+    if "\t" in t:
+        label, _, value = t.partition("\t")
+        label = label.strip().rstrip(":;").strip()
+    else:
+        m = _LABEL_ROW.match(re.sub(r"\s+", " ", t))
+        if not m:
+            return None
+        label, value = m.group(1), m.group(2)
+    label, value = re.sub(r"\s+", " ", label).strip(), re.sub(r"\s+", " ", value).strip()
+    if (not label or not value or not label[0].isalpha() or not _has_letters(label + value)
+            or len(label.split()) > 4 or len(value.split()) > 8 or _SENTENCE_END.search(value)):
+        return None
+    return label, value
+
+
+def table_rows(lines_: list[OcrLine]) -> list[str] | None:
+    """The rows of a table on screen (an item's details in a menu), as "label: value", or None. At least two rows are
+    label and value; the first row may be the table's title ("SPIRAL - GREEN-GREY")."""
+    if len(lines_) < 2:
+        return None
+    out: list[str] = []
+    cells = 0
+    for i, s in enumerate(lines_):
+        c = _cells(s.txt)
+        if c:
+            out.append(f"{c[0]}: {c[1]}")
+            cells += 1
+            continue
+        title = re.sub(r"\s+", " ", s.txt.replace(SPEAKER_BREAK, " ")).strip()
+        if i == 0 and title and len(title.split()) <= 6 and not _SENTENCE_END.search(title):
+            out.append(title)
+            continue
+        return None
+    return out if cells >= 2 else None
 
 
 # A speaker's name in the middle of a row ("...over there? Harvey Fletcher. Man, you suck!"): split_into_blocks cuts the
@@ -406,6 +460,10 @@ def classify(lines_: list[OcrLine], layout: Layout) -> LineSplit:
 
 
 def joined(lines_: list[OcrLine]) -> str:
+    """The rows as one text; a table keeps its rows, one per line ("label: value")."""
+    table = table_rows(lines_)
+    if table:
+        return "\n".join(table)
     return re.sub(r"\s+", " ", " ".join(s.txt.replace(SPEAKER_BREAK, " ") for s in lines_)).strip()
 
 
@@ -445,6 +503,8 @@ def split_into_blocks(rows_: list[OcrLine], step: float) -> list[Block]:
     rows_ = split_at_speakers(rows_)
     if not rows_:
         return []
+    if table_rows(rows_):
+        return [Block(joined(rows_), bounding(rows_), len(rows_), rows_)]  # "Wood Type: Aspen" is not a speaker
     groups = [[rows_[0]]]
     for prev, s in zip(rows_, rows_[1:]):
         gap = s.y - prev.y

@@ -404,6 +404,18 @@ def line_height(cfg: dict, track: str = "speech") -> float:
     return round(font_px(cfg) * (OBJECTIVE_RATIO if track == "objective" else 1.0) / 1080, 4)
 
 
+async def translate_table(translator, text: str) -> tuple[str, str]:
+    """A table on screen (ocr.table_rows: "label: value" per line): each label and value is translated on its own, so
+    the rows stay rows and a label is not taken for a speaker's name. A part the translator skips stays in English."""
+    cells = [row.partition(": ") for row in text.split("\n")]
+    parts = [p for label, sep, value in cells for p in ((label, value) if sep else (label,))]
+    done = await asyncio.gather(*(asyncio.to_thread(translator.translate, p) for p in parts))
+    tr_of = {p: (t if t and t != "-" else p) for p, (t, _) in zip(parts, done)}
+    out = [f"{tr_of[label]}: {tr_of[value]}" if sep else tr_of[label] for label, sep, value in cells]
+    sources = {s for _, s in done}
+    return "\n".join(out), (sources.pop() if len(sources) == 1 else "karışık") + ", tablo"
+
+
 # ---------------------------------------------------------------- TV link
 
 class TvLink:
@@ -701,6 +713,8 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
             msg["lineh"] = line_height(cfg, track.name)
         if track.color:
             msg["color"] = track.color
+        if "\n" in tr:
+            msg["align"] = "left"  # a table: its rows line up on the left like the game's own
         tv.send(msg)
 
     colors = (glossary.colors if glossary else {}) if cfg.get("speaker_colors", True) else {}
@@ -766,7 +780,10 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
                                  t_decision: float, wait_ms: float) -> None:
         t0 = time.perf_counter()
         try:
-            tr, src = await asyncio.to_thread(translator.translate, text)
+            if "\n" in text:
+                tr, src = await translate_table(translator, text)
+            else:
+                tr, src = await asyncio.to_thread(translator.translate, text)
         except Exception as e:
             log(f"Çeviri hatası: {e}")
             if my_gen == track.gen:

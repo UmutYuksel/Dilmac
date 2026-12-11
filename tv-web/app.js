@@ -17,7 +17,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '0.10.0';
+  var VERSION = '0.11.0';
   var OLD_SCALE = 0.8;
   var OLD_ALPHA = 0.75;
   var STORE_PC = 'dilmac.pc';
@@ -255,6 +255,11 @@
     var bg = 'rgba(12,14,18,' + opacity + ')';
     var cur = this.cur, old = this.old, root = this.root;
     cur.style.fontSize = px + 'px';
+    // A table (rows "label: value") lines up on the left; a subtitle is centered.
+    var align = m.align === 'left' ? 'left' : 'center';
+    cur.style.textAlign = align;
+    cur.style.webkitJustifyContent = align === 'left' ? 'flex-start' : 'center';
+    cur.style.justifyContent = align === 'left' ? 'flex-start' : 'center';
     cur.style.padding = padY + 'px ' + padX + 'px';
     cur.style.borderRadius = Math.round(px * 0.33) + 'px';
     cur.style.minWidth = minW + 'px';
