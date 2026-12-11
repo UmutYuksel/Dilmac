@@ -308,6 +308,61 @@ class StreamTest(unittest.TestCase):
         self.assertFalse(track._ended.is_set())
 
 
+class PacketLossTest(unittest.TestCase):
+    """chiaki's packet-loss lines (weak Wi-Fi) are counted instead of flooding the log; a lasting heavy loss at 1080p
+    makes the stream reconnect at 720p."""
+
+    def setUp(self):
+        self.shown = []
+        D.attach_log(self.shown.append)
+        D.take_damaged()
+
+    def tearDown(self):
+        D.attach_log(None)
+
+    def test_loss_lines_are_counted_not_shown(self):
+        for line in (b"Takion dropping data with seq num 0x24fceb80", b"FEC failed", b"Missing unit 0x1",
+                     b"Takion received data ack with size 10 != 0xc", b"Senkusha pong receive timeout",
+                     b"Detected missing or corrupt frame(s) from 1 to 2",
+                     b"Detected missing or corrupt frame(s) from 1 to 3"):
+            D._chiaki_log(2, line)
+        self.assertEqual(self.shown, [])
+        self.assertEqual(D.take_damaged(), 2)
+        self.assertEqual(D.take_damaged(), 0)
+        D._chiaki_log(1, b"StreamConnection Takion connect failed")  # a real failure is still shown
+        self.assertEqual(self.shown, ["chiaki: StreamConnection Takion connect failed"])
+
+    def test_summary_and_drop_to_720p(self):
+        lines = []
+        track = D.PS5Stream("192.0.2.1", log=lines.append)
+        for _ in range(D.LOSS_LOWER_WINDOWS):
+            for _ in range(D.LOSS_LOWER):
+                D._chiaki_log(2, b"Detected missing or corrupt frame(s) from 1 to 2")
+            track._loss_report()
+        self.assertEqual(track.resolution, "720p")
+        self.assertTrue(track._lower_now)
+        self.assertIn("bozuk kare", lines[0])
+        self.assertIn("720p", lines[-1])
+
+    def test_light_loss_keeps_1080p(self):
+        lines = []
+        track = D.PS5Stream("192.0.2.1", log=lines.append)
+        for _ in range(4):
+            for _ in range(D.LOSS_LOG_MIN):
+                D._chiaki_log(2, b"Detected missing or corrupt frame(s) from 1 to 2")
+            track._loss_report()
+        self.assertEqual(track.resolution, "1080p")
+        self.assertEqual(len(lines), 4)
+
+    def test_no_drop_when_turned_off(self):
+        track = D.PS5Stream("192.0.2.1", log=lambda s: None, auto_lower=False)
+        for _ in range(D.LOSS_LOWER_WINDOWS + 1):
+            for _ in range(D.LOSS_LOWER):
+                D._chiaki_log(2, b"Detected missing or corrupt frame(s) from 1 to 2")
+            track._loss_report()
+        self.assertEqual(track.resolution, "1080p")
+
+
 class MainLoopTest(unittest.TestCase):
     """run() in direct mode does not look for a window, it reads the PS5 stream's frame."""
 

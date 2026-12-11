@@ -44,7 +44,7 @@ SETTING_KEYS = {
     "font_px": int, "box_opacity": float, "fade_ms": int, "old_line_seconds": float, "linger_seconds": float,
     "show_objectives": bool, "split_blocks": bool, "speaker_colors": bool, "voice_recognition": bool,
     "save_frames": bool, "tv_name": str, "share_lines": bool, "update_check": bool, "region_mode": str,
-    "game_mode": str,
+    "game_mode": str, "ps5_resolution": str,
 }
 
 _pack_info_cache = {}  # path -> (modification time, (game, lines, voice profiles))
@@ -301,6 +301,8 @@ class Api:
             user["tv_type"] = "android"
         if user.get("region_mode", "auto") not in ("auto", "manual"):
             user["region_mode"] = "auto"
+        if user.get("ps5_resolution", "1080p") not in ("720p", "1080p"):
+            user["ps5_resolution"] = "1080p"
         if "engine" in (new or {}):
             if new["engine"] not in ("opus", "local", "gemini", "google"):
                 return {"ok": False, "error": f"Bilinmeyen çeviri motoru: {new['engine']}"}

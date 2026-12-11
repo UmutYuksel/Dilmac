@@ -960,6 +960,8 @@ function renderSettings() {
       <div class="field mt"><span>Eşleme</span><div class="row"><span id="s-ps5-paired"></span><div class="grow"></div><button class="small" id="s-ps5-pair"></button></div></div>
       <label class="field"><span>PS5 IP adresi</span><input type="text" id="s-ps5_ip" style="width:170px"></label>
       <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">Boş bırakılabilir: PS5 ağda kendiliğinden bulunur, adresi değişirse yenisi kaydedilir.</span></div>
+      <div class="field"><span>Görüntü kalitesi</span><div class="seg" id="s-ps5_resolution"><button data-v="720p">720p</button><button data-v="1080p">1080p</button></div></div>
+      <div class="hint field" style="margin-top:-8px"><span></span><span class="faint">Yalnız altyazıyı okumak için çekilen görüntü; TV'deki oyun görüntüsü değişmez. Wi-Fi zayıfsa ya da bağlantı kopuyorsa 720p seç.</span></div>
     </div>
     <div class="card" data-tab="tv"><h3>TV</h3>
       <div class="check"><span class="dot" id="s-tv-dot"></span><div class="grow"><div class="t">${esc(c.tv_ip ? tvName(c.tv_type, c.tv_name) : 'TV seçilmedi')}</div><div class="d" id="s-tv-sub"></div></div><button class="small" id="s-tv-scan">Ağda ara</button></div>
@@ -1003,6 +1005,7 @@ function renderSettings() {
   for (const b of $$('#s-engine button')) b.addEventListener('click', engineRows);
   engineRows();
   seg('region_mode', c.region_mode || 'auto');
+  seg('ps5_resolution', c.ps5_resolution === '720p' ? '720p' : '1080p');
   seg('game_mode', c.game_mode || 'auto');
   const gameRows = () => $('#s-game-picker').classList.toggle('hidden', ($('#s-game_mode button.on') || {}).dataset?.v !== 'manual');
   for (const b of $$('#s-game_mode button')) b.addEventListener('click', gameRows);
@@ -1105,7 +1108,7 @@ async function saveSettings() {
     gemini_api_key: $('#s-gemini_api_key').value.trim(), gemini_model: $('#s-gemini_model').value.trim(),
     tv_hdmi: num('tv_hdmi'), font_px: num('font_px'), box_opacity: num('box_opacity') / 100, fade_ms: num('fade_ms'),
     old_line_seconds: num('old_line_seconds'), linger_seconds: num('linger_seconds'),
-    ps5_ip: $('#s-ps5_ip').value.trim(),
+    ps5_ip: $('#s-ps5_ip').value.trim(), ps5_resolution: segVal('ps5_resolution'),
   };
   for (const k of ['show_objectives', 'split_blocks', 'speaker_colors', 'voice_recognition', 'save_frames', 'share_lines', 'update_check']) values[k] = $('#s-' + k).checked;
   if (values.engine === 'gemini' && !values.gemini_api_key) { ask('Ayarlar', 'Gemini seçili ama anahtar yok. Anahtarı gir ya da başka bir motor seç.', { cancel: false }); return; }

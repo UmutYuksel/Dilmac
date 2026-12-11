@@ -42,6 +42,12 @@ _AUTH = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize"
 _TOKEN = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token"
 
 RESOLUTIONS = {"360p": 1, "540p": 2, "720p": 3, "1080p": 4}
+LOSS_WINDOW = 30         # seconds between packet-loss summaries
+LOSS_LOG_MIN = 10        # damaged-frame reports in a window worth a summary line
+LOSS_LOWER = 60          # ...and enough to count towards dropping to 720p
+LOSS_LOWER_WINDOWS = 2   # windows in a row over LOSS_LOWER before the stream drops to 720p
+IN_USE = "already in use"
+IN_USE_WAIT = 15.0       # seconds to wait after "Remote is already in use"
 
 _LOG = logging.getLogger("dilmac.direct")
 _LOG.addHandler(logging.NullHandler())
@@ -194,10 +200,36 @@ _log_target = None  # function that forwards chiaki's warnings and errors to the
 
 
 _HEXDUMP = re.compile(r"^(offset\s+0\s+1\s+2|\s+[0-9a-f]+(\s+[0-9a-f]{2})+\s)", re.I)
+# chiaki's lines about packets lost on the way (weak Wi-Fi): dozens a second, so they are counted, not shown; the stream
+# writes a short summary now and then (PS5Stream._loss_report).
+_LOSS_NOISE = re.compile(r"^(Takion dropping data|Takion received data ack with size|FEC failed|Missing unit|"
+                         r"StreamConnection reporting corrupt|Failed to complete frame|Video receiver could not flush|"
+                         r"Missing reference frame|Video FEC failure|Requested key stream|Already requested a higher key|"
+                         r"Senkusha (pong receive timeout|failed to receive pong|received invalid))")
+_DAMAGED = "Detected missing or corrupt frame"
+_loss_lock = threading.Lock()
+_damaged_reports = 0  # chiaki's "Detected missing or corrupt frame(s)" lines since the last take_damaged()
+
+
+def take_damaged() -> int:
+    """Damaged-frame reports since the last call (and resets the count)."""
+    global _damaged_reports
+    with _loss_lock:
+        n, _damaged_reports = _damaged_reports, 0
+    return n
 
 
 def _chiaki_log(level: int, message: bytes) -> None:
+    global _damaged_reports
     txt = (message or b"").decode("utf-8", "replace")
+    if txt.startswith(_DAMAGED):
+        with _loss_lock:
+            _damaged_reports += 1
+        _LOG.debug(txt)
+        return
+    if _LOSS_NOISE.match(txt):
+        _LOG.debug(txt)
+        return
     _LOG.log(logging.ERROR if level & 1 else logging.WARNING if level & 2 else logging.INFO, txt)
     if _HEXDUMP.match(txt):
         return  # chiaki's raw packet dump (offset 0 1 2 ...): meaningless to the user
@@ -350,10 +382,12 @@ class Decoder:
 class PS5Stream:
     """Video stream from the PS5 on its own thread. status: "connecting" | "connected" | "lost" | "stopped"."""
 
-    def __init__(self, host: str, resolution: str = "1080p", log=print, path_: Path = PAIRING_FILE, audio=None):
+    def __init__(self, host: str, resolution: str = "1080p", log=print, path_: Path = PAIRING_FILE, audio=None,
+                 auto_lower: bool = True):
         """audio: an object with .add(pcm, samples, channels, rate) such as AudioBuffer; if given, game audio is received
-        too."""
+        too. auto_lower: on a lasting heavy packet loss, reconnect at 720p (see _loss_report)."""
         self.host, self.resolution, self.log, self.path_ = host, resolution, log, path_
+        self.auto_lower = auto_lower
         self.audio = audio
         self.status = "stopped"
         self.err = ""
@@ -364,6 +398,8 @@ class PS5Stream:
         self._thread: threading.Thread | None = None
         self._decoder: Decoder | None = None
         self._session_ptr = None
+        self._bad_windows = 0  # loss windows in a row over LOSS_LOWER (see _loss_report)
+        self._lower_now = False
         # the ctypes callbacks must be kept alive as long as the object lives
         self._frame_cb = _FRAME_CB(self._on_frame)
         self._event_cb = _EVENT_CB(self._on_event)
@@ -437,15 +473,35 @@ class PS5Stream:
 
     # -------------------------------------------------------- thread
 
+    def _loss_report(self) -> None:
+        """Called every LOSS_WINDOW seconds while connected: a one-line summary of chiaki's damaged-frame reports
+        instead of its hundreds of lines; on a lasting heavy loss at 1080p the stream reconnects at 720p (the PS5
+        sends about half the data then; the TV picture is not affected)."""
+        n = take_damaged()
+        if n >= LOSS_LOG_MIN:
+            self.log(f"PS5 görüntüsü ağda kayıp veriyor: son {LOSS_WINDOW} sn'de {n} bozuk kare bildirimi "
+                     "(Wi-Fi zayıf olabilir).")
+        self._bad_windows = self._bad_windows + 1 if n >= LOSS_LOWER else 0
+        if self._bad_windows >= LOSS_LOWER_WINDOWS and self.resolution != "720p" and self.auto_lower:
+            self.log("Kayıp sürdüğü için PS5 görüntüsü 720p'ye düşürülüp yeniden bağlanılıyor (TV'deki görüntü "
+                     "değişmez). Kalıcı yapmak için: Ayarlar > PS5 > Görüntü kalitesi.")
+            self.resolution = "720p"
+            self._lower_now = True
+
     def _run(self) -> None:
         backoff = 3.0
         while not self._stop_event.is_set():
             try:
-                self._session()
-                backoff = 3.0
+                lowered = self._session()
+                # after a switch to 720p the PS5 still holds the old session for a few seconds
+                backoff = IN_USE_WAIT if lowered else 3.0
             except PS5Error as e:
                 self.err = str(e)
                 self.log(f"PS5 bağlantısı: {e}")
+                if IN_USE in str(e).lower():
+                    # the PS5 still holds the previous session for a few seconds: asking again at once only repeats
+                    # this error
+                    backoff = max(backoff, IN_USE_WAIT)
             except Exception as e:  # unexpected: log it and retry
                 self.err = f"{type(e).__name__}: {e}"
                 self.log(f"PS5 bağlantı hatası: {self.err}")
@@ -482,7 +538,8 @@ class PS5Stream:
         raise PS5Error("PS5 uyanmadı. PS5'te 'İnternete bağlı kal' ve 'PS5'i ağ üzerinden açmayı etkinleştir' "
                              "açık mı (Ayarlar > Sistem > Güç Tasarrufu > Dinlenme Modunda Kullanılabilen Özellikler)?")
 
-    def _session(self) -> None:
+    def _session(self) -> bool:
+        """One stream session, until it ends; True when it ended to reconnect at a lower resolution."""
         p = paired_ps5(self.path_)
         if p is None:
             raise PS5Error("PS5 eşlenmemiş. Bağlantılar'da PS5 satırındaki 'Eşle' ile eşle.")
@@ -501,6 +558,9 @@ class PS5Stream:
             raise PS5Error(f"PS5 oturumu açılamadı: {error_text(err.value)}")
         self._session_ptr = ptr
         last_request = 0.0
+        take_damaged()  # the count starts with this session
+        self._bad_windows, self._lower_now = 0, False
+        next_report = time.monotonic() + LOSS_WINDOW
         try:
             while not self._stop_event.is_set() and not self._ended.wait(0.5):
                 c = self._decoder
@@ -509,9 +569,20 @@ class PS5Stream:
                         and time.monotonic() - last_request > 3):
                     dll.kp_request_keyframe(ptr)
                     last_request = time.monotonic()
+                if time.monotonic() >= next_report:
+                    next_report = time.monotonic() + LOSS_WINDOW
+                    if self.status == "connected":
+                        self._loss_report()
+                    else:
+                        take_damaged()
+                    if self._lower_now:
+                        break  # reconnect at the lower resolution (_run starts the next session)
         finally:
             self._session_ptr = None
             dll.kp_session_close(ptr)  # waits until chiaki's threads have finished
+        if self._lower_now:
+            self._lower_now = False
+            return True
         if not self._stop_event.is_set():
             reason = self._reason or "PS5 bağlantıyı kapattı"
             if "remote" in reason.lower() and "use" in reason.lower():
