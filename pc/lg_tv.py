@@ -212,6 +212,11 @@ def connect(ip: str, timeout: float = 8):
     state = load_state()
     if not state.get("key"):
         raise LgError("LG TV kurulmadı. TV satırında 'Kur'a bas.")
+    if "ssh-rsa" not in paramiko.Transport._preferred_keys:
+        # paramiko 5 removed ssh-rsa; LG's SSH server offers nothing else, and the error would only say "no acceptable
+        # host key".
+        raise LgError(f"Bu sürümde LG bağlantısı çalışmaz (paramiko {paramiko.__version__} LG'nin SSH yöntemini "
+                      "desteklemiyor). Uygulamayı güncelle.")
     key = private_key(state["key"], state.get("passphrase"))
     # The TV's own SSH host key is remembered at the first connection after setup and required from then on (for any
     # address the TV gets): a device pretending to be the TV on the network is refused before we log in.

@@ -21,6 +21,7 @@ sherpa-onnx==2.0.1
 ctranslate2
 sentencepiece
 # LG TV (lg_tv.py): installs and opens the TV web app over the TV's developer mode SSH.
-paramiko
+#   paramiko 5 dropped "ssh-rsa" (SHA-1), the only host key and signature LG's developer mode SSH server knows.
+paramiko>=3.4,<5
 # GUI: pywebview (HTML GUI in an Edge WebView2 window), sv-ttk (theme of the Tkinter fallback); pyinstaller (build_exe.py)
 pywebview
