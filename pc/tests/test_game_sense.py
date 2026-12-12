@@ -114,6 +114,17 @@ class IndexTest(unittest.TestCase):
         self.assertEqual((s2.source, s2.pool_game), ("user", "Assassin's Creed Origins"))
         self.assertFalse(s2.should_ask())
 
+    def test_picking_the_remembered_game_makes_it_sure(self):
+        s = G.GameSense(self.index, "Hogwarts Legacy", clock=Clock())  # remembered, no pack: never recognized
+        self.assertEqual(s.pool_game, "")
+        self.assertTrue(s.takes("Hogwarts Legacy"))
+        s.choose("Hogwarts Legacy")
+        self.assertEqual(s.pool_game, "Hogwarts Legacy")
+        self.assertFalse(s.takes("Hogwarts Legacy"))  # already the user's pick: nothing to do
+        self.assertTrue(s.takes("Grand Theft Auto VI"))
+        self.assertFalse(s.takes(""))
+        self.assertFalse(s.takes(None))
+
     def test_ask_only_after_a_while(self):
         clock = Clock()
         s = G.GameSense(self.index, "", clock=clock)

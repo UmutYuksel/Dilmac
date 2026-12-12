@@ -169,6 +169,12 @@ class GameSense:
         self.others.clear()
         self.asked = True
 
+    def takes(self, title: str | None) -> bool:
+        """The user's pick changes something: another game, or the loaded game not sure yet. (2026-12-12: picking the
+        game remembered from the last session, Hogwarts Legacy without a pack, was ignored as "the same game", so it
+        never became sure and none of its lines went to the pool.)"""
+        return bool(title and title.strip()) and (game_key(title) != self.key or self.source != "user")
+
     def should_ask(self) -> bool:
         """Once a session: the game is not known for sure ASK_AFTER_S after the start."""
         if self.asked or self.sure or self.clock() - self.started < ASK_AFTER_S:

@@ -1171,7 +1171,7 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
         while True:
             started = time.perf_counter()
             choice = control.take()
-            if choice is not None and choice != (sense.title or ""):
+            if sense.takes(choice):
                 sense.choose(choice)
                 game_event("chosen")
             if sense.should_ask():
