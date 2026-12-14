@@ -33,7 +33,8 @@ final class SubtitleReader {
     init(lexicon: Lexicon, glossary: Glossary?) {
         let r = Self.defaultRegion
         layout = Layout(left: r.left, top: r.top, width: r.width, height: r.height,
-                        centerTol: glossary?.screen["center_tol"] ?? 0, objectiveY: glossary?.screen["objective_y"] ?? 0)
+                        centerTol: glossary?.screen["center_tol"] ?? 0, objectiveY: glossary?.screen["objective_y"] ?? 0,
+                        speechTop: glossary?.screen["speech_top"] ?? 0, capsHud: (glossary?.screen["caps_hud"] ?? 0) != 0)
         self.lexicon = lexicon
         customWords = glossary?.lexiconExtras ?? []
     }

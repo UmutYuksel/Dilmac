@@ -25,11 +25,16 @@ public struct Layout: Sendable {
     public var centerTol = 0.0
     /// > 0: a row whose top edge is below this height is objective text.
     public var objectiveY = 0.0
+    /// > 0: the game's subtitles never start above this height; a speech row whose top edge is higher is HUD text
+    /// (GTA VI: button prompts, place names, signs in the middle of the picture).
+    public var speechTop = 0.0
+    /// true: a speech row in capitals is HUD text, not speech (GTA VI: "HAND OVER BAG", "e HAND OVER BAG").
+    public var capsHud = false
 
     public init(left: Double = 0, top: Double = 0, width: Double = 1, height: Double = 1, centerTol: Double = 0,
-                objectiveY: Double = 0) {
+                objectiveY: Double = 0, speechTop: Double = 0, capsHud: Bool = false) {
         self.left = left; self.top = top; self.width = width; self.height = height
-        self.centerTol = centerTol; self.objectiveY = objectiveY
+        self.centerTol = centerTol; self.objectiveY = objectiveY; self.speechTop = speechTop; self.capsHud = capsHud
     }
 
     /// Line box relative to the region -> relative to the picture.
@@ -74,7 +79,13 @@ public struct Layout: Sendable {
                     continue
                 }
             }
-            if objectiveY > 0 && g.y >= objectiveY { a.objective.append(g) } else { a.speech.append(g) }
+            if objectiveY > 0 && g.y >= objectiveY {
+                a.objective.append(g)
+            } else if (speechTop > 0 && g.y < speechTop) || (capsHud && Self.isCapsHud(g.text)) {
+                a.dropped.append(g) // button prompt, place name, sign (2026-12-15)
+            } else {
+                a.speech.append(g)
+            }
         }
         return a
     }
@@ -102,6 +113,20 @@ public struct Layout: Sendable {
         let compact = t.replacingOccurrences(of: " ", with: "")
         let letters = compact.filter(\.isLetter).count
         return letters >= 3 && Double(letters) / Double(max(1, compact.count)) >= 0.6
+    }
+
+    /// An unpunctuated row with at least this share of capital letters is HUD text.
+    static let capsShare = 0.75
+
+    /// HUD text in capitals (ocr.caps_hud): capitals only ("HAND OVER BAG", "NIPPER .38 PISTOL"), or, without
+    /// punctuation, at least capsShare capitals: a button's icon read as a lower-case letter or word ("e HAND OVER BAG",
+    /// "you DRIVE O FENCE LOOT"). A subtitle row is written in sentence case.
+    static func isCapsHud(_ t: String) -> Bool {
+        let letters = t.filter(\.isLetter)
+        guard letters.count >= 3 else { return false }
+        let lower = letters.filter(\.isLowercase).count
+        if lower == 0 { return true }
+        return Double(lower) <= (1 - capsShare) * Double(letters.count) && !t.contains(where: { ".,!?…:;".contains($0) })
     }
 
     /// OCR pieces at the same height (left to right), groups top to bottom.

@@ -138,6 +138,11 @@ class ColoredNameTest(unittest.TestCase):
         cfg = {**A.DEFAULTS, "region": {"left": 0.1, "top": 0.7, "width": 0.8, "height": 0.3}}
         self.assertGreater(A.make_layout(cfg, glossary).block_step, 0.04)
         self.assertEqual(A.make_layout({**cfg, "split_blocks": False}, glossary).block_step, 0.0)
+        # GTA VI's HUD text mid-picture and in capitals is dropped; the config can turn either off
+        layout = A.make_layout(cfg, glossary)
+        self.assertEqual((layout.speech_top, layout.caps_hud), (0.68, True))
+        layout = A.make_layout({**cfg, "speech_top": 0, "caps_hud": False}, glossary)
+        self.assertEqual((layout.speech_top, layout.caps_hud), (0.0, False))
 
 
 def rows_reading(*rows):

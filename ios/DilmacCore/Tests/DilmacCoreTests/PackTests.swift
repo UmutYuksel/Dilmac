@@ -129,6 +129,8 @@ final class GameDataTests: XCTestCase {
         let g = try Glossary(data: Data(contentsOf: Self.repo.appendingPathComponent("pc/glossary/gta6.json")))
         XCTAssertEqual(g.screen["center_tol"], 0.02)
         XCTAssertEqual(g.screen["objective_y"], 0.925)
+        XCTAssertEqual(g.screen["speech_top"], 0.68)
+        XCTAssertEqual(g.screen["caps_hud"], 1) // JSON true, read as a number like the other screen settings
         XCTAssertEqual(g.colors["Lucia"], "#FF9AD5")
         XCTAssertTrue(g.lexiconExtras.contains("Vice City"))
     }

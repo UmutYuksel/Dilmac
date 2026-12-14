@@ -79,7 +79,7 @@ class Glossary:
         self.names = [self.game_title, *data.get("aliases", [])]
         # Character nicknames: {"Lu": "Lucia"}. Sent to the model as "Lu = Lucia's nickname, leave it as is".
         self.nicknames: dict[str, str] = dict(data.get("nicknames", {}))
-        # Screen layout: {"center_tol": 0.02, "objective_y": 0.925} (ocr.Layout)
+        # Screen layout: {"center_tol": 0.02, "objective_y": 0.925, "speech_top": 0.68, "caps_hud": true} (ocr.Layout)
         self.screen: dict = dict(data.get("screen", {}))
         # Speaker colors: {"Lucia": "#FF9AD5", "character": "#FFE28A", "pedestrian": "#B4B4B4"} (the pack's "speakers").
         self.colors: dict[str, str] = dict(data.get("colors", {}))

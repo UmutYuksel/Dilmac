@@ -104,11 +104,22 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(O.joined(a.speech), "Lucia: You drive. I'll hold the bag. GO! go!")
         self.assertEqual([s.txt for s in a.dropped], ["Okay, which one of us is driving?", "@ HAND OVER BAG"])
 
-    def test_all_caps(self):
-        for txt in ["HAND OVER BAG", "@ STASH BAG", "O FENC�LOOT", "ZENITH", "NIPPER .38 PISTOL"]:
-            self.assertTrue(O.all_caps(txt), txt)
-        for txt in ["Jason: GO! GO!", "Okay.", "OK", "NO.", "42", "Lucia: Yup."]:
-            self.assertFalse(O.all_caps(txt), txt)
+    def test_caps_hud(self):
+        for txt in ["HAND OVER BAG", "@ STASH BAG", "O FENCE LOOT", "ZENITH", "NIPPER .38 PISTOL",
+                    # the button's icon read as a lower-case letter or word (2026-12-15 pool)
+                    "e HAND OVER BAG", "you DRIVE O FENCE LOOT", "a STOW STASH BAG ($560)"]:
+            self.assertTrue(O.caps_hud(txt), txt)
+        for txt in ["Jason: GO! GO!", "Okay.", "OK", "NO.", "42", "Lucia: Yup.", "GO! go!", "I got the FIB on my back",
+                    "In Spanish: Both of you, back up!", "Let's go"]:
+            self.assertFalse(O.caps_hud(txt), txt)
+
+    def test_prompt_with_lower_case_icon_in_subtitle_band(self):
+        d = O.Layout(0.04, 0.50, 0.92, 0.48, center_tol=0.02, objective_y=0.925, speech_top=0.68, caps_hud=True)
+        rows = [O.OcrLine(t, *d.to_region((0.5 - w / 2, y, w, 0.027)))
+                for t, y, w in [("you DRIVE O FENCE LOOT", 0.80, 0.2), ("Yo! In here!", 0.86, 0.12)]]
+        a = O.classify(rows, d)
+        self.assertEqual(O.joined(a.speech), "Yo! In here!")
+        self.assertEqual([s.txt for s in a.dropped], ["you DRIVE O FENCE LOOT"])
 
     def test_hud_rules_off_by_default(self):
         a = O.classify([self.line_count("STASH BAG", 0.45, 0.80, 0.1)], self.d)

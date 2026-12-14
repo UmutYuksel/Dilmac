@@ -36,13 +36,18 @@ packs.
   After a few clean, centered subtitles the band's top comes down to just above the highest one, with room for two more
   rows; the bottom never moves up, so objective text below the subtitles is never cut. A subtitle reaching the top edge
   widens the band at once, so does a long quiet spell. The band only narrows on a frame with no text. The learned band
-  is kept per game (`regions.json`). `"region_mode": "manual"` uses the area drawn in the settings instead.
+  is kept per game (`regions.json`). A game whose subtitles never start above some height (the glossary's
+  `speech_top`, 0.68 for GTA VI) never has the band reach higher, not even after a quiet spell. `"region_mode":
+  "manual"` uses the area drawn in the settings instead.
 - **Two preparations** (`ocr.py`): the area is read as it is; if that is not clean English it is read once more with
   only "white text + a dark shadow" pixels kept, and the more English-looking read wins. That works on bright
   backgrounds (sky, a white shirt). Turkish text (PS5 menus and notifications) is never translated.
 - **Rows** (`ocr.classify`, the glossary's `screen` section): when a game's layout is known, a row whose center is not
   at the picture's center is dropped (phone messages, signs, button hints) and a centered row below `objective_y` is
-  objective text, translated and shown apart. Without a layout, short rows stuck to the area's edge are dropped.
+  objective text, translated and shown apart. HUD text is dropped too: a speech row above `speech_top`, and with
+  `caps_hud` a row in capitals ("HAND OVER BAG"; also "e HAND OVER BAG" without punctuation, the button's icon read
+  as a lower-case letter). GTA VI shows such prompts in the middle of the picture, centered like a subtitle.
+  Without a layout, short rows stuck to the area's edge are dropped.
 - **Overlapping subtitles** (`ocr.split_into_blocks`, `subtitler.process_blocks`): some games stack a few subtitles
   (a passer-by shouting while someone talks). The wrapped rows of one subtitle sit closer together than separate
   subtitles; the threshold is the glossary's `block_step`. A row starting with a speaker name always starts a new

@@ -11,7 +11,7 @@ Line sorting (Layout): OCR lines are first collected into rows by joining pieces
 two by a colored word, "Pick up | Dr. Bill", becomes one row). If the game's layout is known (GTA VI):
 - a row whose center is not at the picture's center is dropped: phone messages, signs, district names, button hints;
 - a centered row below objective_y is objective text ("Go to the docks"), read and translated apart from speech;
-- a row above speech_top, or in capitals only (caps_hud), is a button prompt or a sign and is dropped.
+- a row above speech_top, or in capitals (caps_hud), is a button prompt or a sign and is dropped.
 Without a layout the old rule applies: short lines stuck to the region's edge are dropped.
 Boxes are given as shares of the game picture (0-1): the Turkish box on the TV sits exactly on the English text.
 """
@@ -462,19 +462,28 @@ def classify(lines_: list[OcrLine], layout: Layout) -> LineSplit:
                 continue
         if layout.objective_y > 0 and g.y >= layout.objective_y:
             a.objective.append(g)
-        elif (layout.speech_top > 0 and g.y < layout.speech_top) or (layout.caps_hud and all_caps(g.txt)):
+        elif (layout.speech_top > 0 and g.y < layout.speech_top) or (layout.caps_hud and caps_hud(g.txt)):
             a.dropped.append(g)  # button prompt, place name, sign: its translation was shown mid-picture (2026-12-15)
         else:
             a.speech.append(mark_speakers(g))
     return a
 
 
-def all_caps(txt: str) -> bool:
-    """Capital letters only (at least 3 letters): "HAND OVER BAG", "@ STASH BAG". A subtitle row always has some lower
+_PUNCTUATION = re.compile(r"[.,!?…:;]")
+CAPS_SHARE = 0.75  # an unpunctuated row with at least this share of capital letters is HUD text
+
+
+def caps_hud(txt: str) -> bool:
+    """HUD text in capitals (at least 3 letters): "HAND OVER BAG", "@ STASH BAG". A subtitle row always has some lower
     case; one in capitals only is a button prompt or a sign (2026-12-15, GTA VI: 269 such rows in 16,000 speech rows
-    read, all but a few "GO! GO!" HUD text)."""
+    read, all but a few "GO! GO!" HUD text). A button's icon read as a lower-case letter or word leaves some lower case
+    ("e HAND OVER BAG", "you DRIVE O FENCE LOOT", "a STOW STASH BAG ($560)"): a row without punctuation whose letters
+    are at least CAPS_SHARE capitals is HUD text too."""
     letters = [ch for ch in txt if ch.isalpha()]
-    return len(letters) >= 3 and not any(ch.islower() for ch in letters)
+    if len(letters) < 3:
+        return False
+    lower = sum(ch.islower() for ch in letters)
+    return lower == 0 or (lower <= (1 - CAPS_SHARE) * len(letters) and not _PUNCTUATION.search(txt))
 
 
 def joined(lines_: list[OcrLine]) -> str:
