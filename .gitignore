@@ -52,6 +52,9 @@ dist/
 Thumbs.db
 desktop.ini
 
+# Screen recordings kept for debugging (hundreds of MB, over GitHub's file limit)
+video/
+
 # One-time data migration marker
 pc/.migrated-en
 
