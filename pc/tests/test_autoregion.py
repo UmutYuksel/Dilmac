@@ -88,6 +88,30 @@ class AutoRegionTest(unittest.TestCase):
         for bad in [None, {}, {"left": 0.04, "top": 0.2, "width": 0.92, "height": 0.2}, {"top": "x"}]:
             self.assertTrue(A.AutoRegion(bad).wide, bad)
 
+    def test_top_limit_keeps_the_search_off_the_middle(self):
+        """2026-12-15, GTA VI: after a quiet spell the band widened to the middle of the picture and button prompts there
+        were read as subtitles. With the game's speech_top the widest band starts there."""
+        a = A.AutoRegion(clock=self.clock, top_limit=0.68)
+        self.assertEqual(a.region["top"], 0.68)
+        self.assertAlmostEqual(a.region["top"] + a.region["height"], A.SEARCH["top"] + A.SEARCH["height"], places=3)
+        self.assertTrue(a.wide)
+        for _ in range(A.MIN_SAMPLES):
+            a.observe([sub(0.52)], [sub(0.52)])  # a centered prompt above the limit is not learned
+        self.assertIsNone(a.observe([], []))
+        for _ in range(A.MIN_SAMPLES):
+            a.observe([sub(0.82)], [sub(0.82)])
+        self.assertAlmostEqual(a.observe([], [])["top"], 0.82 - A.ROOM_ROWS * ROW, places=3)
+        self.clock.t += A.QUIET_SECONDS + 1
+        self.assertEqual(a.observe([], [])["top"], 0.68)  # a quiet spell widens only down to the limit
+
+    def test_saved_band_above_the_limit_is_ignored(self):
+        a = A.AutoRegion({"left": 0.04, "top": 0.59, "width": 0.92, "height": 0.39}, clock=self.clock, top_limit=0.68)
+        self.assertEqual(a.region["top"], 0.68)
+
+    def test_bad_top_limit_is_the_usual_search(self):
+        for bad in [0, -1, 0.3, 0.98, 1.5]:
+            self.assertEqual(A.AutoRegion(top_limit=bad).region, A.SEARCH, bad)
+
     def test_save_and_load_per_game(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "regions.json"
