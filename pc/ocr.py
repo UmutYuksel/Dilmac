@@ -10,7 +10,8 @@ too and the one that looks more like English wins.
 Line sorting (Layout): OCR lines are first collected into rows by joining pieces at the same height (a line split in
 two by a colored word, "Pick up | Dr. Bill", becomes one row). If the game's layout is known (GTA VI):
 - a row whose center is not at the picture's center is dropped: phone messages, signs, district names, button hints;
-- a centered row below objective_y is objective text ("Go to the docks"), read and translated apart from speech.
+- a centered row below objective_y is objective text ("Go to the docks"), read and translated apart from speech;
+- a row above speech_top, or in capitals only (caps_hud), is a button prompt or a sign and is dropped.
 Without a layout the old rule applies: short lines stuck to the region's edge are dropped.
 Boxes are given as shares of the game picture (0-1): the Turkish box on the TV sits exactly on the English text.
 """
@@ -50,10 +51,17 @@ class Layout:
     center_tol: float = 0.0   # >0: a row's center may be at most this far from the picture's center; rows further off are dropped
     objective_y: float = 0.0    # >0: a row whose top edge is below this height is objective text
     block_step: float = 0.0  # >0: if two speech rows' top edges are further apart than this, they are separate subtitles
+    # >0: the game's subtitles never start above this height; a row whose top edge is higher is HUD text (GTA VI: button
+    # prompts, place names, signs in the middle of the picture)
+    speech_top: float = 0.0
+    # True: a row in capital letters only is HUD text, not speech (GTA VI: "HAND OVER BAG", "STASH BAG", "ZENITH")
+    caps_hud: bool = False
 
     @classmethod
-    def from_region(cls, region: dict, center_tol: float = 0.0, objective_y: float = 0.0, block_step: float = 0.0) -> "Layout":
-        return cls(region["left"], region["top"], region["width"], region["height"], center_tol, objective_y, block_step)
+    def from_region(cls, region: dict, center_tol: float = 0.0, objective_y: float = 0.0, block_step: float = 0.0,
+                    speech_top: float = 0.0, caps_hud: bool = False) -> "Layout":
+        return cls(region["left"], region["top"], region["width"], region["height"], center_tol, objective_y, block_step,
+                   speech_top, caps_hud)
 
     def set_region(self, region: dict) -> None:
         """Moves the region (auto mode); the line sorting thresholds stay."""
@@ -454,9 +462,19 @@ def classify(lines_: list[OcrLine], layout: Layout) -> LineSplit:
                 continue
         if layout.objective_y > 0 and g.y >= layout.objective_y:
             a.objective.append(g)
+        elif (layout.speech_top > 0 and g.y < layout.speech_top) or (layout.caps_hud and all_caps(g.txt)):
+            a.dropped.append(g)  # button prompt, place name, sign: its translation was shown mid-picture (2026-12-15)
         else:
             a.speech.append(mark_speakers(g))
     return a
+
+
+def all_caps(txt: str) -> bool:
+    """Capital letters only (at least 3 letters): "HAND OVER BAG", "@ STASH BAG". A subtitle row always has some lower
+    case; one in capitals only is a button prompt or a sign (2026-12-15, GTA VI: 269 such rows in 16,000 speech rows
+    read, all but a few "GO! GO!" HUD text)."""
+    letters = [ch for ch in txt if ch.isalpha()]
+    return len(letters) >= 3 and not any(ch.islower() for ch in letters)
 
 
 def joined(lines_: list[OcrLine]) -> str:

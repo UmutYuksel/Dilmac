@@ -89,6 +89,31 @@ class SplitTest(unittest.TestCase):
                     self.line_count("GRANGER 36", 0.80, 0.884, 0.10)], self.d)
         self.assertEqual(O.joined(a.speech), "What's the plan?")
 
+    def test_hud_text_mid_picture_dropped(self):
+        """2026-12-15: in the wide search band GTA VI's button prompts mid-picture were read and their translation
+        ("ÇANTAYI VER") was shown there. Subtitles never start above speech_top; capitals-only rows are prompts/signs."""
+        d = O.Layout(0.04, 0.50, 0.92, 0.48, center_tol=0.02, objective_y=0.925, speech_top=0.68, caps_hud=True)
+
+        def at(txt, y, w=0.12, h=0.027):
+            return O.OcrLine(txt, *d.to_region((0.5 - w / 2, y, w, h)))
+
+        a = O.classify([at("Okay, which one of us is driving?", 0.52, 0.3),   # mid-picture: never a subtitle
+                        at("@ HAND OVER BAG", 0.82),                           # a prompt in the subtitle band
+                        at("Lucia: You drive. I'll hold the bag.", 0.855, 0.3),
+                        at("GO! go!", 0.885, 0.08)], d)
+        self.assertEqual(O.joined(a.speech), "Lucia: You drive. I'll hold the bag. GO! go!")
+        self.assertEqual([s.txt for s in a.dropped], ["Okay, which one of us is driving?", "@ HAND OVER BAG"])
+
+    def test_all_caps(self):
+        for txt in ["HAND OVER BAG", "@ STASH BAG", "O FENC�LOOT", "ZENITH", "NIPPER .38 PISTOL"]:
+            self.assertTrue(O.all_caps(txt), txt)
+        for txt in ["Jason: GO! GO!", "Okay.", "OK", "NO.", "42", "Lucia: Yup."]:
+            self.assertFalse(O.all_caps(txt), txt)
+
+    def test_hud_rules_off_by_default(self):
+        a = O.classify([self.line_count("STASH BAG", 0.45, 0.80, 0.1)], self.d)
+        self.assertEqual(O.joined(a.speech), "STASH BAG")
+
     def test_old_rule_without_layout(self):
         d = O.Layout()
         a = O.classify([O.OcrLine("SELECT BACK", 0.80, 0.9, 0.15, 0.1),

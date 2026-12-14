@@ -114,8 +114,12 @@ DEFAULTS = {
     "show_objectives": True,
     # Line sorting; null = the "screen" setting of the game's glossary. center_tol: a speech line's center may be at most
     # this far from the picture's center (phones, signs are dropped). objective_y: lines below it are objectives.
+    # speech_top: subtitles never start above it (the auto area is not searched higher either); caps_hud: a line in
+    # capitals only is a button prompt or a sign.
     "center_tol": None,
     "objective_y": None,
+    "speech_top": None,
+    "caps_hud": None,
     # Should overlapping separate subtitles (an NPC shouting, the next line) be translated separately, each in its own TV
     # box on top of its own English. block_step: if two rows' top edges are further apart than this, they are separate
     # subtitles (null = the glossary's "screen" setting; without it nothing is split).
@@ -383,7 +387,9 @@ def make_layout(cfg: dict, glossary: Glossary | None) -> O.Layout:
         return float(screen.get(name, 0) if v is None else v)
 
     block = val("block_step") if cfg.get("split_blocks", True) else 0.0
-    return O.Layout.from_region(cfg["region"], val("center_tol"), val("objective_y"), block)
+    caps = cfg.get("caps_hud")
+    return O.Layout.from_region(cfg["region"], val("center_tol"), val("objective_y"), block, val("speech_top"),
+                                bool(screen.get("caps_hud", False) if caps is None else caps))
 
 
 # A single-row GTA VI subtitle is ~0.030 of the frame (~32 px at 1080p); objective text ~0.0205. The row height OCR
@@ -664,7 +670,8 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
     regions_file = paths.DATA / "regions.json"
     auto_region = None
     if cfg.get("region_mode", "auto") != "manual":
-        auto_region = autoregion.AutoRegion(autoregion.load(regions_file, M.text_key(game_name)))
+        auto_region = autoregion.AutoRegion(autoregion.load(regions_file, M.text_key(game_name)),
+                                            top_limit=layout.speech_top)
         layout.set_region(auto_region.region)
         log("Altyazı alanı kendiliğinden bulunur" + (f" (geçen seferki: üstten %{round(auto_region.region['top'] * 100)})"
                                                     if not auto_region.wide else "") + ".")

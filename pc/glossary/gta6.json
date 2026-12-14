@@ -9,7 +9,9 @@
  "screen": {
   "block_step": 0.049,
   "center_tol": 0.02,
-  "objective_y": 0.925
+  "objective_y": 0.925,
+  "speech_top": 0.68,
+  "caps_hud": true
  },
  "colors": {
   "Lucia": "#FF9AD5",

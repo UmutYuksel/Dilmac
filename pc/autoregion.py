@@ -10,6 +10,10 @@ stray texts. The band's bottom never moves up, so objective text under the subti
 - The band narrows only on a frame with no text, so a subtitle on screen is never cut.
 The learned band is kept per game (regions.json) and checked again every session.
 
+A game whose subtitles never start above some height (the glossary's "speech_top") gets a lower search band: GTA VI
+shows button prompts ("HAND OVER BAG"), place names and signs in the middle of the picture, and in the old wide band
+they were read and their translation was put there (2026-12-15).
+
 Pure logic, no screen or OCR: tests in tests/test_autoregion.py.
 """
 from __future__ import annotations
@@ -42,11 +46,19 @@ def _valid(r) -> bool:
         return False
 
 
+def search_band(top_limit: float = 0.0) -> dict:
+    """The widest band read: SEARCH, its top lowered to top_limit (the highest a subtitle of the game starts) if given."""
+    if not 0 < top_limit < _bottom(SEARCH) or top_limit <= SEARCH["top"]:
+        return dict(SEARCH)
+    return {**SEARCH, "top": round(top_limit, 4), "height": round(_bottom(SEARCH) - top_limit, 4)}
+
+
 class AutoRegion:
-    def __init__(self, saved: dict | None = None, clock=time.monotonic):
+    def __init__(self, saved: dict | None = None, clock=time.monotonic, top_limit: float = 0.0):
         self.clock = clock
-        self.region = dict(SEARCH)
-        if _valid(saved) and SEARCH["top"] <= float(saved["top"]) < _bottom(SEARCH):
+        self.search = search_band(top_limit)
+        self.region = dict(self.search)
+        if _valid(saved) and self.search["top"] <= float(saved["top"]) < _bottom(SEARCH):
             self.region["top"] = round(float(saved["top"]), 4)
             self.region["height"] = round(_bottom(SEARCH) - self.region["top"], 4)
         self.samples: deque[tuple[float, float]] = deque(maxlen=KEEP)  # (top, row height), shares of the picture
@@ -55,10 +67,10 @@ class AutoRegion:
 
     @property
     def wide(self) -> bool:
-        return self.region["top"] <= SEARCH["top"] + 1e-6
+        return self.region["top"] <= self.search["top"] + 1e-6
 
     def _widen(self) -> dict:
-        self.region = dict(SEARCH)
+        self.region = dict(self.search)
         self.new_samples = 0
         return dict(self.region)
 
@@ -77,14 +89,14 @@ class AutoRegion:
             self.last_text = now
             return self._widen()
         for (x, y, w, h), row in clean:
-            if abs(x + w / 2 - 0.5) <= CENTER_TOL and row > 0 and y >= SEARCH["top"]:
+            if abs(x + w / 2 - 0.5) <= CENTER_TOL and row > 0 and y >= self.search["top"]:
                 self.samples.append((y, row))
                 self.new_samples += 1
         # 2. Narrow, on a frame with no text (nothing on screen gets cut).
         if seen or len(self.samples) < MIN_SAMPLES or (self.wide and self.new_samples == 0):
             return None
         row = statistics.median(r for _, r in self.samples)
-        top = max(SEARCH["top"], min(t for t, _ in self.samples) - ROOM_ROWS * row)
+        top = max(self.search["top"], min(t for t, _ in self.samples) - ROOM_ROWS * row)
         # Up when the subtitles reach higher than the band (a band saved last time); down only when worth it.
         if not (top < self.region["top"] - 1e-4 or top - self.region["top"] >= MIN_GAIN):
             return None
