@@ -6,11 +6,14 @@
 //   GET  /v1/packs/:id        the pack (packs/<id>.json.gz), headers x-pack-sha256 and etag; If-None-Match -> 304
 //   POST /v1/lines            {"install","game","lines":[{"key","en","track"}]}: lines no pack had (the pool)
 //   POST /v1/voices           {"game","voices":[{"speaker","v":[...]}]}: voice vectors of known speakers
+//   POST /v1/fixes            {"game","fixes":[{"key","en","shown","tr"}]}: a player's suggested translation
 // Nightly job and pack_tool (Authorization: Bearer <admin token>). Each of our PCs has its own token, a secret
 // named ADMIN_TOKEN or ADMIN_TOKEN_<PC> (e.g. ADMIN_TOKEN_POOL); deleting one secret shuts that PC out.
 //   GET  /v1/admin/lines?game=&after=&limit=&state=   waiting lines (state 0), oldest first
 //   GET  /v1/admin/voices?game=                        voice rows: {speaker, source, n, sum}
 //   POST /v1/admin/lines/state                         {"ids":[...],"state":1|2}  in a pack / junk
+//   GET  /v1/admin/fixes?game=&after=&limit=&state=    players' suggested translations (state 0), oldest first
+//   POST /v1/admin/fixes/state                         {"ids":[...],"state":1|2}  taken into a pack / turned down
 //   POST /v1/admin/clips                               {"game","clips":[{file,key,en,time,speaker,label,
 //                                                      voice_speaker,similarity,loudness,pitch,end,vec_long,vec_live}]}
 //                                                      voice vectors of our own PCs' clips (no audio); a known
@@ -37,7 +40,10 @@ const SPEAKER = /^[\p{L}\p{N}' .-]{1,40}$/u;
 const MAX_CLIPS = 50;          // per POST /v1/admin/clips
 const MAX_CLIP_BODY = 1024 * 1024;
 const CLIP_FILE = /^[A-Za-z0-9._-]{1,80}$/;
-const LIMITS = { packs: 120, lines: 60, voices: 60 };  // requests per IP per hour (per Worker instance; a rough brake)
+const MAX_FIXES = 20;          // per POST /v1/fixes
+const MAX_TR = 500;            // characters of one translation
+const DAILY_FIXES = 200;       // suggestions per network per day
+const LIMITS = { packs: 120, lines: 60, voices: 60, fixes: 30 };  // requests per IP per hour (per Worker instance; a rough brake)
 const hits = new Map();
 
 const json = (data, status = 200, headers = {}) =>
@@ -232,7 +238,78 @@ async function postVoices(request, env) {
   return json({ ok: true, added: count });
 }
 
+/** A player's suggested translations. Kept per line and network (a newer one replaces the older); nothing reaches a
+ * pack until one of our PCs takes it (pack_tool fixes). */
+async function postFixes(request, env, trusted) {
+  const raw = await request.arrayBuffer();
+  if (raw.byteLength > MAX_BODY) return text("too large", 413);
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    return text("bad json", 400);
+  }
+  const game = String(body.game || "").slice(0, 120);
+  if (!/^[\p{L}\p{N}]{1,120}$/u.test(game)) return text("bad request", 400);
+  const items = Array.isArray(body.fixes) ? body.fixes.slice(0, MAX_FIXES) : [];
+  const fixes = [];
+  for (const f of items) {
+    const key = String(f?.key || "");
+    const clean = (x, max) => {
+      const s = String(x ?? "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
+      return s && s.length <= max ? s : null;
+    };
+    const en = clean(f?.en, MAX_EN), shown = clean(f?.shown, MAX_TR), tr = clean(f?.tr, MAX_TR);
+    if (!/^[\p{L}\p{N}]{3,400}$/u.test(key) || !en || !shown || !tr || tr === shown) continue;
+    fixes.push({ key, en, shown, tr });
+  }
+  if (!fixes.length) return json({ ok: true, added: 0 });
+  const source = await sourceOf(request, env);
+  if (!trusted) {
+    const day = new Date().toISOString().slice(0, 10);
+    const q = await env.DB.prepare(
+      `INSERT INTO quota (day, source, n) VALUES (?, ?, ?)
+       ON CONFLICT (day, source) DO UPDATE SET n = n + excluded.n RETURNING n`,
+    ).bind(day, `f:${source}`, fixes.length).first();
+    if (q && q.n > DAILY_FIXES) return text("daily limit", 429);
+  }
+  const now = Math.floor(Date.now() / 1000);
+  for (const f of fixes) {
+    await env.DB.prepare(
+      `INSERT INTO fixes (game, key, en, shown, tr, source, trusted, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (game, key, source) DO UPDATE SET en = excluded.en, shown = excluded.shown, tr = excluded.tr,
+       trusted = MAX(trusted, excluded.trusted), created = excluded.created, state = 0`,
+    ).bind(game, f.key, f.en, f.shown, f.tr, source, trusted ? 1 : 0, now).run();
+  }
+  return json({ ok: true, added: fixes.length });
+}
+
 // ------------------------------------------------------------ admin
+
+async function adminFixes(url, env) {
+  const game = url.searchParams.get("game") || "";
+  const after = Number(url.searchParams.get("after") || 0);
+  const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 200)));
+  const state = Number(url.searchParams.get("state") || 0);
+  const cols = "id, game, key, en, shown, tr, source, trusted, created";
+  const q = game
+    ? env.DB.prepare(`SELECT ${cols} FROM fixes WHERE state = ? AND game = ? AND id > ? ORDER BY id LIMIT ?`).bind(state, game, after, limit)
+    : env.DB.prepare(`SELECT ${cols} FROM fixes WHERE state = ? AND id > ? ORDER BY id LIMIT ?`).bind(state, after, limit);
+  const { results } = await q.all();
+  return json({ fixes: results, next: results.length === limit ? results[results.length - 1].id : null });
+}
+
+async function adminFixState(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Number.isInteger).slice(0, 1000);
+  const state = Number(body.state);
+  if (![0, 1, 2].includes(state)) return text("bad state", 400);
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    await env.DB.prepare(`UPDATE fixes SET state = ? WHERE id IN (${part.map(() => "?").join(",")})`).bind(state, ...part).run();
+  }
+  return json({ ok: true, updated: ids.length });
+}
 
 /** A unit vector of VOICE_DIM length, or null. */
 function unitVector(v) {
@@ -422,6 +499,8 @@ export default {
         if (m === "GET" && path === "/v1/admin/lines") return adminLines(url, env);
         if (m === "GET" && path === "/v1/admin/voices") return adminVoices(url, env);
         if (m === "POST" && path === "/v1/admin/lines/state") return adminState(request, env);
+        if (m === "GET" && path === "/v1/admin/fixes") return adminFixes(url, env);
+        if (m === "POST" && path === "/v1/admin/fixes/state") return adminFixState(request, env);
         if (m === "POST" && path === "/v1/admin/clips") return postClips(request, env);
         if (m === "GET" && path === "/v1/admin/clips") return adminClips(url, env);
         const full = path.match(/^\/v1\/admin\/packs\/([^/]+)\/full$/);
@@ -450,6 +529,11 @@ export default {
       if (m === "POST" && path === "/v1/voices") {
         if (limited(request, "voices")) return text("too many requests", 429);
         return postVoices(request, env);
+      }
+      if (m === "POST" && path === "/v1/fixes") {
+        const trusted = adminOk(request, env);
+        if (!trusted && limited(request, "fixes")) return text("too many requests", 429);
+        return postFixes(request, env, trusted);
       }
       return text("not found", 404);
     } catch (err) {

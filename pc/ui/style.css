@@ -78,7 +78,7 @@ button.big { width: 100%; padding: 22px; font-size: 20px; border-radius: var(--r
 .icon-btn { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; border-radius: 12px; }
 .icon-btn svg { width: 20px; height: 20px; stroke: var(--text); }
 
-input[type=text], input[type=password], input[type=number], select {
+input[type=text], input[type=password], input[type=number], select, textarea {
   background: var(--panel2);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -86,7 +86,8 @@ input[type=text], input[type=password], input[type=number], select {
   outline: none;
   min-width: 0;
 }
-input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 input[type=range] { accent-color: var(--accent); width: 220px; }
 input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 
@@ -228,6 +229,13 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .h .tr { font-size: 17px; }
 .h .en { color: var(--faint); font-size: 13px; margin-top: 2px; }
 .h .src { display: none; }
+/* "Düzelt": the player's correction of a translation (corrections.py); shown on hover. */
+.h, #now { position: relative; }
+.h:hover { background: var(--panel); }
+button.fix { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); padding: 4px 10px; font-size: 12.5px;
+  border-radius: 9px; opacity: 0; pointer-events: none; transition: opacity 120ms; }
+#now button.fix { top: 18px; transform: none; }
+.h:hover button.fix, #now:hover button.fix:not(.hidden), button.fix:focus-visible { opacity: 1; pointer-events: auto; }
 
 .controls { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .go {

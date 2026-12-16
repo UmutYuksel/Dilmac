@@ -1,6 +1,6 @@
 """Packs the GUI as a single-file Windows app: "Dilmac.exe" in the top folder.
 
-Usage:  py pc\\build_exe.py [--setup] [--manifest] [--strict]
+Usage:  py pc\\build_exe.py [--no-exe] [--setup] [--manifest] [--strict]
         py pc\\build_exe.py --set-ci-secrets   (once: the release workflow's secrets into GitHub, with gh)
 Needs:  py -m pip install pyinstaller sv-ttk  (and requirements.txt); --setup also Inno Setup 6
         (winget install JRSoftware.InnoSetup --scope user) and makes Dilmac-Setup.exe from installer\\dilmac.iss.
@@ -13,6 +13,11 @@ so the exe can reach the server. The same file carries VERSION (DILMAC_VERSION o
             SHA-256 and size of Dilmac.exe and the setup.
 --strict    stop instead of warning when a part is missing (secret, chiaki bridge, adb, TV app, voice model):
             the release workflow must not publish half an app.
+--no-exe    use the Dilmac.exe already in the top folder. The release workflow builds in three calls so it can sign
+            between them: the exe, then (with the signed exe inside) the setup, then latest.json from the signed files.
+
+Both the exe and the setup carry the product name "Dilmaç" and VERSION in their version info: code signing
+(SignPath, .signpath/) checks these on every file it signs.
 DILMAC_PACKS_FROM_SERVER=1  the bundled packs come from the pack server (already hashed) instead of pc\\packs, which
             only our own PCs have.
 
@@ -56,6 +61,31 @@ def find_platform_tools() -> Path | None:
 
 BUILD_CONFIG = PC / "_build_config.py"
 VERSION = os.environ.get("DILMAC_VERSION") or time.strftime("%Y.%m.%d")  # a second build on a day: set DILMAC_VERSION
+PRODUCT_NAME = "Dilmaç"  # the same in installer\dilmac.iss (AppName) and .signpath\artifact-configurations\*.xml
+
+
+def version_numbers(version: str) -> tuple[int, int, int, int]:
+    """Windows' fixed version: four numbers of at most 65535 ("2026.12.16.25"; a local build has three)."""
+    nums = [min(int(n), 65535) for n in version.split(".") if n.isdigit()][:4]
+    return tuple(nums + [0] * (4 - len(nums)))  # type: ignore[return-value]
+
+
+def version_info_text(version: str = VERSION) -> str:
+    """PyInstaller's --version-file: the exe's version info (Explorer's Details tab; checked by the code signing)."""
+    nums = version_numbers(version)
+    strings = [("CompanyName", PRODUCT_NAME), ("FileDescription", PRODUCT_NAME), ("FileVersion", version),
+               ("InternalName", APP_NAME), ("LegalCopyright", "GNU AGPL-3.0"),
+               ("OriginalFilename", f"{APP_NAME}.exe"), ("ProductName", PRODUCT_NAME), ("ProductVersion", version)]
+    entries = ",\n        ".join(f"StringStruct({k!r}, {v!r})" for k, v in strings)
+    # 0x041F = Turkish, 1200 = Unicode.
+    return (f"VSVersionInfo(\n"
+            f"  ffi=FixedFileInfo(filevers={nums}, prodvers={nums}, mask=0x3f, flags=0x0, OS=0x40004,\n"
+            f"                    fileType=0x1, subtype=0x0, date=(0, 0)),\n"
+            f"  kids=[\n"
+            f"    StringFileInfo([StringTable('041F04B0', [\n        {entries}])]),\n"
+            f"    VarFileInfo([VarStruct('Translation', [0x041F, 1200])])\n"
+            f"  ]\n"
+            f")\n")
 
 
 def write_build_config() -> bool:
@@ -207,12 +237,18 @@ def set_ci_secrets() -> None:
 def main() -> None:
     if "--set-ci-secrets" in sys.argv:
         return set_ci_secrets()
-    try:
-        build(write_build_config())
-    finally:
-        BUILD_CONFIG.unlink(missing_ok=True)
+    if "--no-exe" not in sys.argv:
+        try:
+            build(write_build_config())
+        finally:
+            BUILD_CONFIG.unlink(missing_ok=True)
+    elif not (PROJECT / f"{APP_NAME}.exe").is_file():
+        raise SystemExit(f"--no-exe: {APP_NAME}.exe yok, önce exe'yi derle.")
     setup = build_setup() if "--setup" in sys.argv else None
     if "--manifest" in sys.argv:
+        if setup is None:  # --no-exe --manifest after a signed setup: the setup this version made
+            built = PROJECT / f"Dilmac-Setup-{VERSION}.exe"
+            setup = built if built.is_file() else None
         write_manifest(setup)
 
 
@@ -222,6 +258,8 @@ def build(with_secret: bool) -> None:
     icon = PC / "icon.ico"
     make_icon(icon)
     WORK_DIR.mkdir(parents=True, exist_ok=True)
+    version_file = WORK_DIR / "version-info.txt"
+    version_file.write_text(version_info_text(), encoding="utf-8")
     sep = os.pathsep
     data_ = [(PC / "glossary", "glossary"), (icon, ".")]
     hashed = hashed_packs()
@@ -243,6 +281,7 @@ def build(with_secret: bool) -> None:
         "--name", APP_NAME,
         "--onefile", "--windowed", "--noconfirm", "--clean",
         "--icon", str(icon),
+        "--version-file", str(version_file),
         "--paths", str(PC),
         "--workpath", str(WORK_DIR / "build"),
         "--specpath", str(WORK_DIR),

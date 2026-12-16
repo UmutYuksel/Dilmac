@@ -1,0 +1,17 @@
+﻿Dilmaç ve gizliliğin
+
+Dilmaç senin bilgisayarında çalışır. Oyun görüntüsü, ses kaydı, PlayStation hesabının bilgileri ve kullanım istatistikleri hiçbir yere gönderilmez.
+
+İnternete yalnız şunlar gider:
+
+• Paket sunucusu (dilmac.dilmac-server.workers.dev): oyun paketleri buradan iner. "Ortak havuza katkı" açıksa paketlerde olmayan altyazı satırlarının İngilizce metni ve konuşanı belli satırlar için sesten çıkarılan 192 sayılık bir özet gider. Ses kaydı gitmez, özetten ses geri elde edilemez. Sunucu IP adresi, hesap ya da isim saklamaz. Bir çeviriyi "Düzelt" ile düzeltirsen, bu ayar açıkken satırın İngilizcesi, gösterilen çeviri ve senin yazdığın da öneri olarak gider; pakete elle bakılıp girer. Kapatmak için: Ayarlar → Altyazılar → Ortak havuza katkı.
+
+• Çeviri: bilgisayardaki çeviri motorlarıyla altyazılar bilgisayardan çıkmaz. Google Çeviri ya da Gemini seçersen yalnız altyazı metni onlara gider.
+
+• Güncelleme: uygulama yeni sürümü GitHub'dan denetler; kurmak senin onayınla olur. Kapatmak için: Ayarlar → Gelişmiş → Güncellemeleri denetle.
+
+• İlk kullanımda çeviri modeli Hugging Face'ten indirilir. PS5'i eşlerken Sony'nin, LG ya da Samsung TV'yi kurarken o markanın sitesine, yalnız senin girişinle bağlanılır.
+
+Kaldırmak için: Windows Ayarlar → Uygulamalar → Dilmaç → Kaldır. Ayarların ve kayıtların %LOCALAPPDATA%\Dilmac klasöründe kalır; istersen elle silebilirsin.
+
+Ayrıntı: https://github.com/UmutYuksel/Dilmac#privacy

@@ -186,6 +186,23 @@ class Pack:
             if i is not None and speaker and i not in self.speakers:
                 self.speakers[i] = speaker.strip()
 
+    def override(self, en: str, tr: str) -> None:
+        """The player's own correction (corrections.py), at once, over whatever the pack had for this line. Only the
+        exact line (by its key or hash) is replaced, never one found loosely: a misread line must not take the fix
+        of another."""
+        en, tr = M.normalize_text(en), (tr or "").strip()
+        k = M.text_key(en)
+        if not k or not tr:
+            return
+        i = self.full_.get(k)
+        if i is None:
+            i = self.hashed.get(line_hash(k))
+        if i is None:
+            self.add({en: tr})
+            return
+        old_en, _, words = self.pairs[i]
+        self.pairs[i] = (old_en, tr, words)
+
     def add_hashed(self, data: dict) -> None:
         """A hashed pack file (to_hashed); lines a file before it had are skipped."""
         new: dict[str, int] = {}
