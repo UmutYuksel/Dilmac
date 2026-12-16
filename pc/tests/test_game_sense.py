@@ -187,9 +187,13 @@ class HeldTest(unittest.TestCase):
         item = G.HeldItem(self.clock.t, Path("."), "lines.jsonl", {"game": "", "guess": sense.title or "", "en": text},
                           pool=(text, "speech", "x"))
         self.held.add(item, sense)
-        if event in ("recognized", "confirmed", "chosen") and sense.pool_game:
-            self.held.settle(sense.pool_game, sense)
+        self.settle(sense, event)
         return event
+
+    def settle(self, sense, event):
+        """Like subtitler's game_event."""
+        if event in ("recognized", "confirmed", "continued", "chosen") and sense.pool_game:
+            self.held.settle(sense.pool_game, sense)
 
     def games_of(self, prefix):
         return {r["game"] for r in self.written if r["en"].startswith(prefix)}
@@ -215,6 +219,94 @@ class HeldTest(unittest.TestCase):
         self.assertEqual(self.games_of("Lucia"), {"Grand Theft Auto VI"})
         self.assertFalse(any("guess" in r for r in self.written if r["game"]))
         self.assertEqual(len(self.held), 0)
+
+    def gta_heard(self):
+        """GTA VI recognized from its lines, its characters' voices recognizable."""
+        s = G.GameSense(self.index, "Grand Theft Auto VI", clock=self.clock)
+        s.set_hears(True)
+        for i in range(G.THRESHOLD):
+            self.read(s, f"Lucia, where is the car number {i}?")
+        self.assertEqual((s.source, s.pool_game), ("lines", "Grand Theft Auto VI"))
+        return s
+
+    def pool_of(self, prefix):
+        return [g for g, en in self.pool.lines if en.startswith(prefix)]
+
+    def test_with_the_voices_a_switch_gives_the_old_game_nothing(self):
+        s = self.gta_heard()
+        self.clock.t += 2 * G.GAP_S  # AC Origins (no pack, no GTA VI voice)
+        events = [self.read(s, f"Assassin's long line number {i} of the game") for i in range(40)]
+        self.assertIn("unsure", events)
+        self.assertEqual(self.pool_of("Assassin"), [])
+        self.clock.t += 2 * G.GAP_S  # GTA VI again
+        events = [self.read(s, f"Lucia, where is the car number {i}?") for i in range(10, 20)]
+        self.assertIn("confirmed", events)
+        self.assertEqual(self.games_of("Assassin"), {""})
+        self.assertEqual(self.games_of("Lucia"), {"Grand Theft Auto VI"})
+        self.assertEqual(len(self.held), 0)
+
+    def test_a_new_run_of_the_same_game_goes_on_with_one_of_its_lines(self):
+        s = self.gta_heard()
+        self.clock.t += 2 * G.GAP_S
+        for i in range(6):
+            self.read(s, f"Some brand new mission line number {i}")
+        self.assertEqual(self.pool_of("Some brand new"), [])  # held: the run is not known to be GTA VI yet
+        self.assertEqual(self.read(s, "Lucia, where is the car number 25?"), "continued")
+        self.assertEqual(self.pool_of("Some brand new"), ["Grand Theft Auto VI"] * 6)
+        self.read(s, "Some brand new mission line number 6")       # the rest of the run goes at once
+        self.assertEqual(len(self.pool_of("Some brand new")), 7)
+
+    def test_a_new_run_of_the_same_game_goes_on_with_its_voices(self):
+        s = self.gta_heard()
+        self.clock.t += 2 * G.GAP_S
+        for i in range(4):
+            self.read(s, f"Some brand new mission line number {i}")
+        self.assertIsNone(s.heard(G.RUN_VOICE_SIM - 0.05))       # a pedestrian may come this close to Jason
+        self.assertIsNone(s.heard(G.RUN_VOICE_SIM + 0.1))
+        event = s.heard(G.RUN_VOICE_SIM + 0.1)
+        self.assertEqual(event, "continued")
+        self.settle(s, event)
+        self.assertEqual(self.pool_of("Some brand new"), ["Grand Theft Auto VI"] * 4)
+        self.assertIsNone(s.heard(0.9))                            # once a run
+
+    def test_a_run_never_shown_to_be_the_game_is_kept_from_the_pool(self):
+        s = self.gta_heard()
+        self.clock.t += 2 * G.GAP_S
+        for i in range(4):
+            self.read(s, f"Some brand new mission line number {i}")
+        s.heard(G.RUN_VOICE_SIM + 0.1)                             # one voice is not enough
+        self.clock.t += 2 * G.GAP_S
+        self.read(s, "Lucia, where is the car number 26?")         # the next run is GTA VI
+        self.assertEqual(self.games_of("Some brand new"), {""})
+        self.assertEqual({r.get("guess") for r in self.written if r["en"].startswith("Some")}, {"Grand Theft Auto VI"})
+        self.assertEqual(self.pool_of("Some brand new"), [])
+        self.assertEqual(self.pool_of("Lucia, where is the car number 26"), ["Grand Theft Auto VI"])
+
+    def test_without_the_voices_a_new_run_is_not_held(self):
+        s = self.gta_heard()
+        s.set_hears(False)
+        self.clock.t += 2 * G.GAP_S
+        self.read(s, "Some brand new mission line number 0")
+        self.assertEqual(self.pool_of("Some brand new"), ["Grand Theft Auto VI"])
+
+    def test_losing_the_audio_lets_a_held_run_through(self):
+        s = self.gta_heard()
+        self.clock.t += 2 * G.GAP_S
+        for i in range(3):
+            self.read(s, f"Some brand new mission line number {i}")
+        event = s.set_hears(False)
+        self.assertEqual(event, "continued")
+        self.settle(s, event)
+        self.assertEqual(self.pool_of("Some brand new"), ["Grand Theft Auto VI"] * 3)
+        self.assertIsNone(s.set_hears(False))
+
+    def test_the_users_game_is_never_held(self):
+        s = G.GameSense(self.index, "Grand Theft Auto VI", chosen=True, clock=self.clock)
+        s.set_hears(True)
+        self.read(s, "Some brand new mission line number 0")
+        self.clock.t += 2 * G.GAP_S
+        self.read(s, "Some brand new mission line number 1")
+        self.assertEqual(len(self.pool_of("Some brand new")), 2)
 
     def test_lines_before_the_game_is_sure_get_it_in_the_same_run(self):
         """A new mission at the start: lines no pack has come first, then the pack's lines tell the game."""
