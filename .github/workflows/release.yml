@@ -4,6 +4,7 @@
 # Secrets (once: py pc\build_exe.py --set-ci-secrets on the Windows PC):
 #   DILMAC_APP_SECRET   the pack server's app secret (the exe needs it to reach the server)
 #   DILMAC_TV_KEYSTORE  the Android TV app's signing keystore, base64: the TV accepts an update only with the same key
+# Code signing, optional (.signpath/README.md): secret SIGNPATH_API_TOKEN, variable SIGNPATH_ORGANIZATION_ID.
 name: Release
 
 on:
@@ -147,11 +148,90 @@ jobs:
       - name: Inno Setup
         run: choco install innosetup -y --no-progress
 
-      - name: Build exe and setup
+      # ---------------------------------------------------------------- exe, setup, latest.json
+      # In three calls so the exe can be signed before it goes into the setup, and latest.json's SHA-256 values are
+      # those of the signed files. Signing (SignPath Foundation, .signpath/README.md) runs only once the repository
+      # variable SIGNPATH_ORGANIZATION_ID is set; each request waits for its manual approval on signpath.io.
+      - name: Build exe
         env:
           DILMAC_APP_SECRET: ${{ secrets.DILMAC_APP_SECRET }}
           DILMAC_PACKS_FROM_SERVER: "1"
-        run: python pc/build_exe.py --setup --manifest --strict
+        run: python pc/build_exe.py --strict
+
+      - name: Upload exe for signing
+        id: unsigned-exe
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe
+          path: Dilmac.exe
+          if-no-files-found: error
+
+      - name: Sign exe
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'dilmac' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-exe
+          parameters: |
+            version: "${{ env.DILMAC_VERSION }}"
+
+      - name: Use the signed exe
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          Copy-Item "$env:RUNNER_TEMP\signed-exe\Dilmac.exe" Dilmac.exe -Force
+          $s = Get-AuthenticodeSignature Dilmac.exe
+          if ($s.Status -ne 'Valid') { throw "Dilmac.exe imzası geçersiz: $($s.Status) $($s.StatusMessage)" }
+          Write-Host "İmzalı: $($s.SignerCertificate.Subject)"
+
+      - name: Build setup
+        run: python pc/build_exe.py --no-exe --setup --strict
+
+      - name: Upload setup for signing
+        id: unsigned-setup
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-setup
+          path: Dilmac-Setup-${{ env.DILMAC_VERSION }}.exe
+          if-no-files-found: error
+
+      - name: Sign setup
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'dilmac' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-setup
+          parameters: |
+            version: "${{ env.DILMAC_VERSION }}"
+
+      - name: Use the signed setup
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          $name = "Dilmac-Setup-$env:DILMAC_VERSION.exe"
+          Copy-Item "$env:RUNNER_TEMP\signed-setup\$name" $name -Force
+          $s = Get-AuthenticodeSignature $name
+          if ($s.Status -ne 'Valid') { throw "$name imzası geçersiz: $($s.Status) $($s.StatusMessage)" }
+          Write-Host "İmzalı: $($s.SignerCertificate.Subject)"
+
+      - name: Update manifest
+        run: python pc/build_exe.py --no-exe --manifest
 
       - name: Publish release
         shell: pwsh
@@ -167,6 +247,8 @@ jobs:
           ## Kurulum
           Dilmaç kuruluysa uygulama bu sürümü kendisi bulur: üstteki **Güncelle** düğmesine bas.
           İlk kez kuracaksan **Dilmac-Setup-$v.exe**'yi indirip çalıştır (yönetici izni istemez). Windows "Bilgisayarınız korundu" derse: **Ek bilgi → Yine de çalıştır**.
+
+          [Code signing policy](https://github.com/$env:GITHUB_REPOSITORY#code-signing-policy) · [Gizlilik](https://github.com/$env:GITHUB_REPOSITORY#privacy)
           "@
           [IO.File]::WriteAllText("$env:RUNNER_TEMP\body.md", $body)
           gh release create "v$v" Dilmac.exe "Dilmac-Setup-$v.exe" latest.json LICENSE --title "Dilmaç $v" --notes-file "$env:RUNNER_TEMP\body.md" --target $env:GITHUB_SHA

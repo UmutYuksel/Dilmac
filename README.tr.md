@@ -19,7 +19,7 @@ PS5 ──HDMI──> TV  (sen burada oynarsın, Türkçe altyazı oyunun üstü
 - **PS5**, ve aynı ev ağında bir **TV**:
   - Android TV / Google TV (Philips, Sony, TCL…): denendi, önerilen.
   - LG (webOS, 2018 ve sonrası) ya da Samsung (Tizen, 2017 ve sonrası): destekleniyor, gerçek TV'de henüz
-    denenmedi.
+    denenmedi. Denersen [deneme listesi](docs/tv-deneme.md) işini kolaylaştırır.
 - Bir **PSN hesabı**. İkinci, ücretsiz bir hesap önerilir: oyunu kendi hesabınla oynamaya devam edersin.
 
 İngilizce altyazısı olan her oyunda çalışır. Bir oyun ne kadar oynanırsa çevirisi o kadar iyileşir: daha önce görülmüş
@@ -101,6 +101,9 @@ genişletir.
 Bir şey eksikse ana ekranın üstünde ne olduğu ve düzeltme düğmesi çıkar. Sağ üstteki dört nokta PS5, TV, ağ ve
 çeviri motorunun durumudur.
 
+Beğenmediğin bir çeviri mi var? Ana ekranda satırın üstüne gel ve **✎ Düzelt**'e bas. Seninki bundan sonra
+bilgisayarında kullanılır; paylaşım açıksa herkesin paketi için öneri olarak da gönderilir.
+
 ## Bilmekte fayda var
 
 - **Güncelleme kendiliğinden gelir.** Yeni sürüm çıkınca üstte **Güncelle** düğmesi çıkar. Tek tıkla kurulur,
@@ -122,17 +125,38 @@ Bir şey eksikse ana ekranın üstünde ne olduğu ve düzeltme düğmesi çıka
 | İngilizce kutunun altından görünüyor | Ayarlar → TV → **Kutu opaklığı**'nı yükselt. |
 | LG / Samsung TV uygulamayı arkaya atıyor | TV ayarlarında SIMPLINK'i (LG) ya da Anynet+'yı (Samsung) kapat. |
 
-Günlük, ayarlardaki **Günlük** sekmesinde.
+Günlük, ayarlardaki **Günlük** sekmesinde. Oradaki **Sorun raporu hazırla** günlükleri ve ayarları (anahtar ve
+şifreler olmadan) masaüstüne tek bir zip olarak kaydeder; [sorun kaydına](https://github.com/UmutYuksel/Dilmac/issues/new)
+ekleyip gönder. Kendiliğinden hiçbir yere gitmez.
 
 ## Gizlilik
 
 - Bilgisayardaki motorlarda çeviri bilgisayardan çıkmaz. Gemini ya da Google Çeviri seçiliyse yalnız altyazı metni
   gider.
 - Paket sunucusuna yalnız **pakette olmayan İngilizce satırlar** ve konuşanı bilinen satırların **sesinden çıkan
-  192 sayılık bir özet** gider. Ses kaydı gitmez, özetten ses geri elde edilemez. Ayarlar → Altyazılar →
-  **Ortak havuza katkı** ile ikisi birden kapatılır.
+  192 sayılık bir özet** gider. Ses kaydı gitmez, özetten ses geri elde edilemez. Bir çeviriyi düzeltince
+  (satırın yanındaki **✎ Düzelt**) satırın İngilizcesi, gösterilen çeviri ve seninki öneri olarak gider; pakete ancak
+  biri okuduktan sonra girer. Ayarlar → Altyazılar → **Ortak havuza katkı** hepsini kapatır (düzeltmelerin o zaman
+  yalnız senin bilgisayarında kalır).
 - Görüntü, ses kaydı, PSN bilgisi ve kullanım istatistiği hiçbir yere gönderilmez. Sunucu IP, hesap ya da ad
   saklamaz.
+- Uygulama yeni sürümü GitHub'dan denetler (Ayarlar → Gelişmiş → **Güncellemeleri denetle** ile kapatılır);
+  güncelleme yalnız sen tıklayınca kurulur. Bilgisayardaki çeviri modeli bir kez Hugging Face'ten indirilir.
+- Kurulum bunları bir şey kurmadan önce gösterir.
+
+## Kod imzalama (Code signing policy)
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Kod yazan ve gözden geçiren: [Umut Yüksel](https://github.com/UmutYuksel)
+- İmzayı onaylayan: [Umut Yüksel](https://github.com/UmutYuksel)
+
+Yalnız bu deponun [sürüm iş akışının](.github/workflows/release.yml) GitHub'ın kendi makinelerinde buradaki kaynak
+koddan derlediği dosyalar imzalanır; her imza isteği elle onaylanır. Başkalarından gelen değişiklikler (pull request)
+birleştirilmeden önce gözden geçirilir. Uygulamanın internete ne gönderdiği ve nasıl kapatılacağı:
+[Gizlilik](#gizlilik). İmzalama kuruluyor: ondan önceki sürümler imzasız. Ayrıntı:
+[.signpath/README.md](.signpath/README.md).
 
 ## Daha fazlası
 

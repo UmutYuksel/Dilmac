@@ -331,6 +331,42 @@ class Api:
             pack_server.sync_packs(A.load_config(), A.log)
         except Exception as e:
             A.log(f"Paket sunucusuna bakılamadı ({e}).")
+        try:
+            import corrections
+
+            corrections.flush(A.load_config(), A.log)  # suggestions that could not be sent last time
+        except Exception as e:
+            A.log(f"Düzeltme önerileri gönderilemedi ({e}).")
+
+    # -------- the player's correction of a translation (corrections.py)
+
+    def suggest_fix(self, en: str, shown: str, tr: str) -> dict:
+        """Kept on this PC (wins from now on, at once in the running session) and, with "Ortak havuza katkı" on, sent to
+        the pack server as a suggestion for the game's pack."""
+        import corrections
+        import pack_server
+
+        cfg = A.load_config()
+        game = (self._runner.game.get("game") if self._runner.running else "") or cfg.get("game") or ""
+        glossary = Glossary.load(game) if game else None
+        title = glossary.game_title if glossary else game
+        if not title:
+            return {"ok": False, "error": "Oyun belli değil: önce ana ekrandan oyunu seç."}
+        fix = corrections.clean(en, shown, tr)
+        if fix is None:
+            return {"ok": False, "error": "Bu satır düzeltilemiyor: çeviri aynı kaldı ya da satır çok kısa."}
+        try:
+            corrections.save_local(title, fix)
+        except OSError as e:
+            return {"ok": False, "error": f"Düzeltme kaydedilemedi: {e}"}
+        if self._runner.running:
+            self._runner.control.correct(title, fix["en"], fix["tr"])
+        shared = bool(cfg.get("share_lines", True)) and pack_server.settings(cfg) is not None
+        A.log(f"[düzeltme] {fix['en']} → {fix['tr']}" + (" (öneri olarak gönderiliyor)" if shared else ""))
+        if shared:
+            corrections.enqueue(title, fix)
+            threading.Thread(target=corrections.flush, args=(cfg, A.log), daemon=True, name="fix-send").start()
+        return {"ok": True, "shared": shared, "game": title}
 
     def ui_ready(self, page: str = "") -> None:
         A.log(f"Arayüz açıldı ({page or '?'}).")
@@ -742,6 +778,30 @@ class Api:
     def open_url(self, url: str) -> None:
         if str(url).startswith(("https://", "http://")):
             webbrowser.open(url)
+
+    # -------- problem report (report.py): a zip on the desktop, sent by the user themselves
+
+    def make_report(self, note: str = "") -> dict:
+        import report
+
+        try:
+            version = updater.current_version() or VERSION
+            p = report.make_report(version, A.load_config(), dict(self._statuses), str(note or "")[:4000])
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            A.log(f"Sorun raporu hazırlanamadı: {e}")
+            return {"ok": False, "error": f"Rapor hazırlanamadı: {e}"}
+        A.log(f"Sorun raporu: {p}")
+        return {"ok": True, "path": str(p), "name": p.name, "issues_url": report.ISSUES_URL}
+
+    def show_file(self, path: str) -> dict:
+        """Opens Explorer with the file selected (the problem report on the desktop)."""
+        import subprocess
+
+        p = os.path.abspath(str(path))
+        if not os.path.basename(p).startswith("Dilmac-sorun-raporu-") or not os.path.isfile(p):
+            return {"ok": False, "error": "Dosya bulunamadı."}
+        subprocess.Popen(["explorer", "/select,", p])
+        return {"ok": True}
 
     # -------- PS5
 

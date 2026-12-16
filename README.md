@@ -21,7 +21,8 @@ PS5 ──HDMI──> TV  (you play here; the Turkish subtitle appears over the 
 - A **Windows 10 or 11** PC. It stays on while you play.
 - A **PS5** and a **TV** on the same home network:
   - Android TV / Google TV (Philips, Sony, TCL…): tested, recommended.
-  - LG (webOS, 2018 and later) or Samsung (Tizen, 2017 and later): supported, not yet tested on a real TV.
+  - LG (webOS, 2018 and later) or Samsung (Tizen, 2017 and later): supported, not yet tested on a real TV. If you
+    try it: [test checklist](docs/tv-deneme.md) (in Turkish).
 - A **PSN account**. A second, free account is recommended, so you keep playing on your own.
 
 It works with any game that has English subtitles. The more a game is played, the better its translation gets: lines
@@ -104,6 +105,9 @@ box should appear where the subtitles go. Adjust the text size here if needed.
 If something is missing, the top of the main screen says what and offers a fix button. The four dots at the top
 right are the PS5, the TV, the network and the translation engine.
 
+A translation you don't like: hover over the line on the main screen and press **✎ Düzelt**. Yours is used on
+your PC from then on and, with sharing on, sent as a suggestion for everyone's pack.
+
 ## Good to know
 
 - **Updates come by themselves.** When a new version is out, an **Update** button appears at the top. One click
@@ -126,16 +130,37 @@ right are the PS5, the TV, the network and the translation engine.
 | The English shows through the box | Settings → TV → raise **Kutu opaklığı** (box opacity). |
 | LG / Samsung TV leaves the app | Turn off SIMPLINK (LG) or Anynet+ (Samsung) in the TV's settings. |
 
-The log is in the **Günlük** tab of the settings.
+The log is in the **Günlük** tab of the settings. **Sorun raporu hazırla** there puts the logs and settings
+(without keys or passwords) into one zip on the desktop; send it along with your
+[issue](https://github.com/UmutYuksel/Dilmac/issues/new). Nothing is sent by itself.
 
 ## Privacy
 
 - With the on-PC engines the translation never leaves the PC. With Gemini or Google Translate only the subtitle
   text is sent.
 - The pack server only gets **English lines not in the pack yet** and, for lines with a known speaker, **a
-  192-number summary of the voice**. No audio is sent, and the voice cannot be recovered from the summary. Settings →
-  Altyazılar → **Ortak havuza katkı** turns both off.
+  192-number summary of the voice**. No audio is sent, and the voice cannot be recovered from the summary. When you
+  correct a translation (**✎ Düzelt** next to a line), the English line, the translation shown and yours go as a
+  suggestion; it reaches a pack only after a person has read it. Settings → Altyazılar → **Ortak havuza katkı** turns
+  all of this off (your corrections then stay on your PC).
 - No picture, recording, PSN data or usage statistics are sent anywhere. The server keeps no IP, account or name.
+- The app checks GitHub for a new version (Settings → Gelişmiş → **Güncellemeleri denetle** turns it off); an
+  update is installed only when you click. The on-PC translation model is downloaded once, from Hugging Face.
+- The setup shows this before it installs anything.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [Umut Yüksel](https://github.com/UmutYuksel)
+- Approvers: [Umut Yüksel](https://github.com/UmutYuksel)
+
+Only files that this repository's [release workflow](.github/workflows/release.yml) builds on GitHub's own runners,
+from the source code here, are signed, and each signing request is approved by hand. Changes from anyone else (pull
+requests) are reviewed before they are merged. What the app sends over the network, and how to turn it off:
+[Privacy](#privacy). Signing is being set up: releases made before it are unsigned. Details:
+[.signpath/README.md](.signpath/README.md).
 
 ## More
 

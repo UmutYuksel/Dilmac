@@ -683,6 +683,52 @@ def admin_clips(cfg: dict, game: str, after: int = 0, limit: int = 100000) -> li
     return out[:limit]
 
 
+def admin_fixes(cfg: dict, game: str = "", state: int = 0, limit: int = 4000) -> list[dict]:
+    """Players' suggested translations (POST /v1/fixes), oldest first:
+    [{id, game, key, en, shown, tr, source, trusted, created}]; one row per line and network."""
+    base, token = _admin(cfg)
+    out, after = [], 0
+    while len(out) < limit:
+        q = urllib.parse.urlencode({k: v for k, v in (("game", game_key(game) if game else ""), ("after", after),
+                                                       ("limit", 500), ("state", state)) if v != ""})
+        status, _, body = request(base, "GET", f"/v1/admin/fixes?{q}", admin=token)
+        if status != 200:
+            raise ServerError(f"Düzeltme önerileri okunamadı (HTTP {status})")
+        data = json.loads(body.decode("utf-8"))
+        out += data.get("fixes", [])
+        if not data.get("next"):
+            break
+        after = data["next"]
+    return out[:limit]
+
+
+def admin_set_fix_state(cfg: dict, ids: list[int], state: int) -> None:
+    """1: taken into a pack, 2: turned down (0: waiting again)."""
+    base, token = _admin(cfg)
+    for i in range(0, len(ids), 1000):
+        body = json.dumps({"ids": ids[i:i + 1000], "state": state}).encode()
+        status, _, _ = request(base, "POST", "/v1/admin/fixes/state", admin=token, body=body,
+                               headers={"Content-Type": "application/json"})
+        if status != 200:
+            raise ServerError(f"Düzeltme önerileri güncellenemedi (HTTP {status})")
+
+
+def post_fixes(cfg: dict, game: str, fixes: list[dict]) -> int:
+    """A player's suggested translations ({key, en, shown, tr}) to POST /v1/fixes. Returns how many the server took;
+    raises ServerError when it cannot be reached or refuses (the caller keeps them for later)."""
+    s = settings(cfg)
+    if s is None:
+        raise ServerError("Paket sunucusu ayarlı değil.")
+    base, secret = s
+    body = json.dumps({"game": game_key(game), "fixes": fixes}, ensure_ascii=False).encode("utf-8")
+    status, _, raw = request(base, "POST", "/v1/fixes", secret=secret, body=body,
+                             admin=str(cfg.get("pool_admin_token") or "") or None,
+                             headers={"Content-Type": "application/json"}, timeout=15)
+    if status != 200:
+        raise ServerError(f"Düzeltme gönderilemedi (HTTP {status})")
+    return int(json.loads(raw.decode("utf-8")).get("added", 0))
+
+
 def admin_set_state(cfg: dict, ids: list[int], state: int) -> None:
     base, token = _admin(cfg)
     for i in range(0, len(ids), 1000):

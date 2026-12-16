@@ -536,11 +536,13 @@ class Track:
 
 
 class RunControl:
-    """From the GUI to the running translator: the game the user picked (asked, or on the main screen)."""
+    """From the GUI to the running translator: the game the user picked (asked, or on the main screen) and the
+    player's own corrections of a translation (corrections.py), which take effect at once."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._choice: str | None = None
+        self._fixes: list[tuple[str, str, str]] = []  # (game, English line without speaker name, Turkish)
 
     def choose(self, game: str) -> None:
         with self._lock:
@@ -550,6 +552,15 @@ class RunControl:
         with self._lock:
             choice, self._choice = self._choice, None
         return choice
+
+    def correct(self, game: str, en: str, tr: str) -> None:
+        with self._lock:
+            self._fixes.append((game, en, tr))
+
+    def take_fixes(self) -> list[tuple[str, str, str]]:
+        with self._lock:
+            fixes, self._fixes = self._fixes, []
+        return fixes
 
 
 def append_jsonl(folder: Path, filename: str, data_: dict) -> None:
@@ -747,6 +758,24 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
         held.add(game_sense.HeldItem(time.monotonic() - ms / 1000, paths.LINES_DIR, time.strftime("%Y-%m-%d") + ".jsonl",
                                      record, pool=(full_, track.name, source) if tr != "-" else None), sense)
 
+    def apply_fix(fix_game: str, en: str, tr: str) -> None:
+        """The player's correction (Düzelt, corrections.py): this session's pack takes it at once, and a line that
+        comes back is translated again instead of showing the old translation. Another game's correction waits in
+        its file until that game's pack is loaded."""
+        from pack import Pack
+
+        if game_sense.game_key(fix_game) != loaded_key:
+            return
+        if translator.pack_ is None:
+            translator.pack_ = Pack(game_name)
+        translator.pack_.override(en, tr)
+        k = M.text_key(en)
+        for t in (speech, objective, *slots):
+            if t is not None:
+                for old in [x for x in t.recent_tr if M.text_key(M.split_speaker(x)[1]) == k]:
+                    del t.recent_tr[old]
+        log(f"[düzeltme] bu oturumda geçerli: {en} → {tr}")
+
     def game_event(event: str | None) -> None:
         """What the read lines (or the user) said about the game."""
         if event is None:
@@ -824,7 +853,7 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
         if track.block:
             label = label[:-1] + f" {track.tv_id}]"
         log(f"{label} {tr}   (çeviri {ms:.0f} ms, ilk görülmeden {total:.0f} ms, {src})")
-        notify("tr", txt=tr, ms=round(ms), source=src, track=track.name)
+        notify("tr", txt=tr, ms=round(ms), source=src, track=track.name, en=text)
         if save:
             append_record("translations.jsonl", {"time": time.strftime("%H:%M:%S"), "track": track.name, "en": text, "tr": tr,
                                       "source": src, "translate_ms": round(ms), "total_ms": round(total)})
@@ -892,7 +921,7 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
                 log(f"[geri geldi] {tr}")
                 track.color = speaker_color(track, decision.txt)
                 show(track, tr, ttl)
-                notify("tr", txt=tr, ms=0, source="geri geldi", track=track.name)
+                notify("tr", txt=tr, ms=0, source="geri geldi", track=track.name, en=decision.txt)
             elif tr is None:
                 start(track, decision.txt, decision.txt, False)
         elif decision.kind == "clear":
@@ -1181,6 +1210,8 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
             if sense.takes(choice):
                 sense.choose(choice)
                 game_event("chosen")
+            for fix_game, fix_en, fix_tr in control.take_fixes():
+                apply_fix(fix_game, fix_en, fix_tr)
             if sense.should_ask():
                 log("Oyun okunan satırlardan tanınamadı; hangi oyunu oynadığın soruluyor.")
                 notify("ask_game")

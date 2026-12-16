@@ -16,6 +16,19 @@ AppVersion={#AppVersion}
 AppVerName=Dilmaç {#AppVersion}
 AppPublisher=Dilmaç
 AppComments=PS5 oyunlarının İngilizce altyazısını Türkçeye çevirip TV'de gösterir.
+; Version info of the setup exe: code signing (SignPath, .signpath\) checks the product name and version of every file
+; it signs; the same as in Dilmac.exe (build_exe.version_info_text).
+VersionInfoVersion={#AppVersion}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductName=Dilmaç
+VersionInfoProductVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoCompany=Dilmaç
+VersionInfoDescription=Dilmaç kurulumu
+VersionInfoCopyright=GNU AGPL-3.0
+; What goes over the internet and how to turn it off, before anything is installed (SignPath's rule for software that
+; sends data; README.md#privacy).
+InfoBeforeFile={#Project}\installer\privacy.txt
 DefaultDirName={localappdata}\Programs\Dilmac
 DisableProgramGroupPage=yes
 DisableDirPage=auto

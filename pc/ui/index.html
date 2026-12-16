@@ -41,7 +41,7 @@
     </header>
     <div id="problems" class="hidden"></div>
     <section class="stage">
-      <div id="now"><div id="now-tr" class="idle"></div><div id="now-en"></div><div id="now-meta"></div></div>
+      <div id="now"><div id="now-tr" class="idle"></div><div id="now-en"></div><div id="now-meta"></div><button class="fix hidden" id="now-fix" title="Bu çeviriyi düzelt">✎ Düzelt</button></div>
       <div id="history"></div>
     </section>
     <div class="controls">
@@ -61,7 +61,7 @@
       <div class="settings-body">
         <div id="settings-body"></div>
         <!-- Outside settings-body's re-render: the log keeps filling while the app runs. -->
-        <div class="card hidden" id="logbox" data-tab="log"><h3>Günlük</h3><pre id="log" class="selectable"></pre><div class="row mt"><button class="small" id="open-log">Dosyayı aç</button><button class="small" id="clear-log">Temizle</button></div></div>
+        <div class="card hidden" id="logbox" data-tab="log"><h3>Günlük</h3><pre id="log" class="selectable"></pre><div class="row mt"><button class="small" id="open-log">Dosyayı aç</button><button class="small" id="clear-log">Temizle</button><button class="small" id="make-report">Sorun raporu hazırla</button></div></div>
       </div>
     </div>
     <footer id="settings-foot"><button id="settings-save" class="primary">Kaydet</button><span class="dim" id="settings-note"></span></footer>

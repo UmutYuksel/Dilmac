@@ -239,3 +239,41 @@ test("our PCs' clip vectors are stored once per file, paged by id, and only with
   const other = await (await fetch(`${BASE}/v1/admin/clips?game=othergame`, { headers: admin() })).json();
   assert.equal(other.clips.length, 0);
 });
+
+const postFixes = (fixes, { ip = "198.51.100.20", game = GAME, signedBy = true } = {}) => fetch(`${BASE}/v1/fixes`, {
+  method: "POST",
+  headers: signedBy ? signed("POST", "/v1/fixes", { "content-type": "application/json", "cf-connecting-ip": ip })
+    : { "content-type": "application/json", "cf-connecting-ip": ip },
+  body: JSON.stringify({ game, fixes }),
+});
+const waitingFixes = async () => (await (await fetch(`${BASE}/v1/admin/fixes?game=${GAME}`, { headers: admin() })).json()).fixes;
+
+test("players' suggested translations: one per line and network, read and settled only with an admin token", async () => {
+  const fix = { key: "youholdin", en: "You holdin'?", shown: "Tutunuyor musun?", tr: "Üstünde mal var mı?" };
+  assert.equal((await postFixes([fix], { signedBy: false })).status, 403);
+  assert.deepEqual(await (await postFixes([fix])).json(), { ok: true, added: 1 });
+  // the same network again: its newer suggestion replaces the older one
+  assert.deepEqual(await (await postFixes([{ ...fix, tr: "Üstünde bir şey var mı?" }])).json(), { ok: true, added: 1 });
+  assert.deepEqual(await (await postFixes([fix], { ip: "203.0.113.20" })).json(), { ok: true, added: 1 });
+  // dropped: unchanged translation, bad key, control-only text, too long
+  const bad = await (await postFixes([{ ...fix, tr: fix.shown }, { ...fix, key: "a b" }, { ...fix, tr: "\u0000\u0001" },
+    { ...fix, tr: "x".repeat(600) }], { ip: "192.0.2.90" })).json();
+  assert.equal(bad.added, 0);
+  assert.equal((await fetch(`${BASE}/v1/admin/fixes?game=${GAME}`)).status, 403);
+  const waiting = await waitingFixes();
+  assert.deepEqual(waiting.map((f) => f.tr).sort(), ["Üstünde bir şey var mı?", "Üstünde mal var mı?"]);
+  assert.equal(new Set(waiting.map((f) => f.source)).size, 2);
+  assert.ok(waiting.every((f) => f.shown === "Tutunuyor musun?" && f.en === "You holdin'?" && f.trusted === 0));
+  const r = await fetch(`${BASE}/v1/admin/fixes/state`, {
+    method: "POST", headers: admin({ "content-type": "application/json" }), body: JSON.stringify({ ids: [waiting[0].id], state: 1 }),
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await waitingFixes()).map((f) => f.id), [waiting[1].id]);
+});
+
+test("a flood of suggestions from one network is cut off", async () => {
+  const batch = (n) => Array.from({ length: 20 }, (_, i) => ({ key: `fixflood${n}x${i}`, en: `Line ${n} ${i}.`, shown: "Eski.", tr: "Yeni." }));
+  let last;
+  for (let n = 0; n < 12 && (!last || last.status === 200); n++) last = await postFixes(batch(n), { ip: "192.0.2.91" });
+  assert.equal(last.status, 429);  // 200 a day per network
+});

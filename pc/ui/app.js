@@ -84,6 +84,24 @@ function ask(title, text, { ok = 'Tamam', cancel = 'Vazgeç' } = {}) {
   });
 }
 
+/** Problem report (report.py): logs and settings, without secrets, in one zip on the desktop. Nothing is sent. */
+async function problemReport() {
+  const shown = ask('Sorun raporu',
+    'Günlükler ve ayarlar (anahtarlar ve şifreler çıkarılarak) masaüstüne tek bir zip dosyası olarak kaydedilir. Hiçbir yere gönderilmez; dosyayı sen iletirsin. Ne oldu? (İsteğe bağlı)',
+    { ok: 'Hazırla' });
+  $('#dialog-body').innerHTML = '<textarea id="report-note" rows="4" maxlength="4000" placeholder="Örn. LG TV\'de uygulama açılıyor ama ekran siyah kalıyor"></textarea>';
+  $('#report-note').focus();
+  if (!await shown) return;
+  const r = await api.make_report($('#report-note').value);
+  if (!r || !r.ok) { ask('Sorun raporu', (r && r.error) || 'Rapor hazırlanamadı.', { cancel: false }); return; }
+  const done = ask('Rapor hazır',
+    `Masaüstüne kaydedildi: ${r.name}\n\nBu dosyayı geliştiriciye gönder (WhatsApp, e-posta) ya da GitHub'da bir sorun kaydı açıp ekle.`,
+    { ok: 'Dosyayı göster', cancel: 'Kapat' });
+  $('#dialog-body').innerHTML = '<button class="small" id="report-issue">GitHub\'da sorun kaydı aç</button>';
+  $('#report-issue').onclick = () => api.open_url(r.issues_url);
+  if (await done) api.show_file(r.path);
+}
+
 function dotClass(level) {
   return { ok: 'ok', warn: 'warn', bad: 'bad', busy: 'busy' }[level] || '';
 }
@@ -914,15 +932,61 @@ function addTranslation(e) {
     now.textContent = e.txt;
     $('#now-meta').textContent = [e.source, e.ms ? `${e.ms} ms` : ''].filter(Boolean).join(' · ');
     lastTr = e;
+    $('#now-fix').classList.toggle('hidden', !fixable(e));
   }
   const h = document.createElement('div');
   // The line on screen is the big one: it joins the list below once the next line replaces it.
   h.className = 'h' + (e.track !== 'objective' ? ' cur' : '');
   if (e.track !== 'objective') for (const old of $$('#history .h.cur')) old.classList.remove('cur');
-  h.innerHTML = `<div class="tr">${e.track === 'objective' ? '<span class="faint">Görev · </span>' : ''}${esc(e.txt)}</div><div class="en"><span>${esc(e.track === 'objective' ? '' : currentEn)}</span><span class="src ${pack ? 'pack' : ''}">${esc(e.source || '')}</span></div>`;
+  h.fixEntry = e;
+  h.innerHTML = `<div class="tr">${trHtml(e)}</div><div class="en"><span>${esc(e.track === 'objective' ? '' : (e.en || currentEn))}</span><span class="src ${pack ? 'pack' : ''}">${esc(e.source || '')}</span></div>`;
+  if (fixable(e)) {
+    const b = document.createElement('button');
+    b.className = 'fix';
+    b.title = 'Bu çeviriyi düzelt';
+    b.textContent = '✎ Düzelt';
+    b.onclick = () => suggestFix(e);
+    h.appendChild(b);
+  }
   const list = $('#history');
   list.prepend(h);
   while (list.children.length > 60) list.lastChild.remove();
+}
+
+function trHtml(e) {
+  return `${e.track === 'objective' ? '<span class="faint">Görev · </span>' : ''}${esc(e.txt)}`;
+}
+
+/** A translated line the player may correct: one line of text (a table is translated label by label). */
+function fixable(e) {
+  return !!(e && e.en && e.txt && !/\n/.test(e.en) && e.source !== 'orijinal');
+}
+
+/** "Düzelt": the player's own translation of a line (corrections.py). It wins on this PC at once; with
+ * "Ortak havuza katkı" on it also goes to the pack server as a suggestion, read by hand before it reaches a pack. */
+async function suggestFix(e) {
+  const shown = ask('Çeviriyi düzelt',
+    'Doğrusunu yaz. Düzeltmen bu bilgisayarda hemen geçerli olur. "Ortak havuza katkı" açıksa öneri olarak da gönderilir (satırın İngilizcesi, gösterilen çeviri ve senin yazdığın); oyunun paketine elle bakılıp girer.',
+    { ok: 'Kaydet' });
+  $('#dialog .card').classList.add('wide');
+  $('#dialog-body').innerHTML = `<div class="dim" style="margin-bottom:6px">${esc(e.en)}</div>
+    <textarea id="fix-tr" rows="3" maxlength="500"></textarea>`;
+  const box = $('#fix-tr');
+  box.value = e.txt;
+  box.focus();
+  box.select();
+  box.onkeydown = (k) => { if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); $('#dialog-ok').click(); } };
+  if (!await shown) return;
+  const tr = box.value.trim();
+  if (!tr || tr === e.txt) return;
+  const r = await api.suggest_fix(e.en, e.txt, tr);
+  if (!r || !r.ok) { ask('Çeviriyi düzelt', (r && r.error) || 'Kaydedilemedi.', { cancel: false }); return; }
+  // The player's translation shows where the old one was (the history row, the big line if it is still this one).
+  const old = e.txt;
+  e.txt = tr;
+  for (const row of $$('#history .h')) if (row.fixEntry === e) row.querySelector('.tr').innerHTML = trHtml(e);
+  if (lastTr === e && $('#now-tr').textContent === old) $('#now-tr').textContent = tr;
+  toast(r.shared ? 'Düzeltme kaydedildi ve öneri olarak gönderildi. Teşekkürler!' : 'Düzeltme bu bilgisayarda kaydedildi.');
 }
 
 function appendLog(line) {
@@ -978,7 +1042,7 @@ function renderSettings() {
       <label class="toggle"><input type="checkbox" id="s-show_objectives"><span>Görev yazıları<small>Ekranın altındaki görev yazıları ayrı kutuda (oyunun sözlüğü biliyorsa)</small></span></label>
       <label class="toggle"><input type="checkbox" id="s-speaker_colors"><span>Konuşan rengi<small>Ana karakterler kendi renginde, diğerleri sarı, yayalar gri</small></span></label>
       <label class="toggle"><input type="checkbox" id="s-voice_recognition"><span>Sesten tanıma<small>Konuşanı sesinden tanır. TV'nin sesi kesilirse kapat.</small></span></label>
-      <label class="toggle"><input type="checkbox" id="s-share_lines"><span>Ortak havuza katkı<small>Paketlerde olmayan satırların İngilizce metni ve sesin geri çözülemeyen özeti gider; ses kaydı, görüntü ya da hesap bilgisi gitmez.${S.pack_server ? '' : ' (Sunucu ayarlı değil.)'}</small></span></label>
+      <label class="toggle"><input type="checkbox" id="s-share_lines"><span>Ortak havuza katkı<small>Paketlerde olmayan satırların İngilizce metni, sesin geri çözülemeyen özeti ve Düzelt ile yazdığın öneriler gider; ses kaydı, görüntü ya da hesap bilgisi gitmez.${S.pack_server ? '' : ' (Sunucu ayarlı değil.)'}</small></span></label>
     </div>
     <div class="card" data-tab="adv"><h3>Gelişmiş</h3>
       <label class="field"><span>Geçiş (ms)</span><input type="number" id="s-fade_ms" min="0" max="600" step="20" style="width:110px"></label>
@@ -1138,6 +1202,8 @@ async function boot() {
     : chooseGame('Dilmaç oyunu okunan satırlardan kendisi tanır. Tanıyamadıysa ya da yanlış tanıdıysa buradan seç.'));
   $('#open-log').onclick = () => api.fix('open_log');
   $('#clear-log').onclick = () => { $('#log').innerHTML = ''; };
+  $('#make-report').onclick = problemReport;
+  $('#now-fix').onclick = () => { if (fixable(lastTr)) suggestFix(lastTr); };
   if (S.setup_done) show('main'); else openSetup('welcome');
   if (api.ui_ready) api.ui_ready(page);
 }
@@ -1184,7 +1250,7 @@ function mockApi() {
     finish_setup: async () => state(),
     start: async () => {
       let i = 0;
-      timer = setInterval(() => { const [en, tr, src] = lines[i++ % lines.length]; window.py.events([{ event: 'en', txt: en }, { event: 'tr', txt: tr, ms: 380, source: src, track: 'speech' }, { event: 'log', line: `12:00:0${i} [TR ${src}] ${tr}` }]); }, 2500);
+      timer = setInterval(() => { const [en, tr, src] = lines[i++ % lines.length]; window.py.events([{ event: 'en', txt: en }, { event: 'tr', txt: tr, ms: 380, source: src, track: 'speech', en }, { event: 'log', line: `12:00:0${i} [TR ${src}] ${tr}` }]); }, 2500);
       setTimeout(() => window.py.events([{ event: 'ready' }, { event: 'window', direct: true, status: 'connected' }]), 800);
       return { ok: true };
     },
@@ -1198,6 +1264,9 @@ function mockApi() {
       return { ok: true };
     },
     open_url: async () => {},
+    make_report: async () => wait(600, { ok: true, path: 'C:\\Users\\oyuncu\\Desktop\\Dilmac-sorun-raporu-2026-12-16-153000.zip', name: 'Dilmac-sorun-raporu-2026-12-16-153000.zip', issues_url: 'https://github.com/UmutYuksel/Dilmac/issues/new' }),
+    show_file: async () => ({ ok: true }),
+    suggest_fix: async () => wait(300, { ok: true, shared: true, game: 'Grand Theft Auto VI' }),
     ps5_find: async () => wait(500, { level: 'ok', txt: 'Açık · PS5-002', data: { ip: '192.168.1.61', name: 'PS5-002' } }),
     psn_login: async () => wait(800, { ok: true, name: 'ikinci hesap' }),
     psn_open_browser: async () => ({ ok: true }),

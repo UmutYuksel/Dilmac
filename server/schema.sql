@@ -39,6 +39,25 @@ CREATE TABLE IF NOT EXISTS voices (
   PRIMARY KEY (game, speaker, source)
 );
 
+-- Players' corrections of a translation they saw on the TV: the English line, the translation shown and the one they
+-- suggest. Sent only when a player presses "Düzelt" and sends one. One row per line and network: a network's newer
+-- suggestion for the same line replaces its older one. Nothing goes into a pack by itself: we read them (pack_tool
+-- fixes), take or turn them down. state: 0 waiting, 1 taken into a pack, 2 turned down.
+CREATE TABLE IF NOT EXISTS fixes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game TEXT NOT NULL,          -- normalized game title (as in lines)
+  key TEXT NOT NULL,           -- textutil.text_key of the line, without a speaker name
+  en TEXT NOT NULL,            -- the line as read
+  shown TEXT NOT NULL,         -- the translation the player saw
+  tr TEXT NOT NULL,            -- the player's suggestion
+  source TEXT NOT NULL,        -- HMAC(POOL_SALT, IP), as in sources
+  trusted INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL,
+  state INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (game, key, source)
+);
+CREATE INDEX IF NOT EXISTS fixes_waiting ON fixes (state, game, id);
+
 -- Lines per network per day (a flood is cut off); rows older than two days are deleted as new ones come.
 CREATE TABLE IF NOT EXISTS quota (
   day TEXT NOT NULL,

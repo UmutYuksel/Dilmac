@@ -46,11 +46,14 @@ GLOSSARY_DIRS = [d for d in dict.fromkeys([DATA / "glossary", BUNDLE / "glossary
 PACK_DIRS = [d for d in dict.fromkeys([DATA / "packs", BUNDLE / "packs"]) if d.is_dir()]
 # Packs downloaded from the pack server (pack_server.py); between the user's own folder and the shipped copy.
 SERVER_PACKS = DATA / "packs-server"
+# The player's own corrections ("Düzelt" on the main screen, corrections.py): one pack file per game, read first.
+CORRECTIONS = DATA / "corrections"
 
 
 def pack_dirs() -> list[Path]:
-    """Pack folders, the first wins for a line: the user's own, the server's, the one shipped with the app."""
-    return [d for d in dict.fromkeys([DATA / "packs", SERVER_PACKS, BUNDLE / "packs"]) if d.is_dir()]
+    """Pack folders, the first wins for a line: the player's corrections, the user's own packs, the server's, the one
+    shipped with the app."""
+    return [d for d in dict.fromkeys([CORRECTIONS, DATA / "packs", SERVER_PACKS, BUNDLE / "packs"]) if d.is_dir()]
 
 
 def apk() -> Path | None:

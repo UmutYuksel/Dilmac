@@ -12,6 +12,14 @@ Flow ("update the pack"; the maintainers' step-by-step notes live with the priva
    Adds the translations to pc\\packs\\<game>.json (replacing the translation of an existing line). The app uses the
    pack from its next start.
 
+Players' corrections ("Düzelt" on the app's main screen, corrections.py):
+4. py pc\\pack_tool.py fixes
+   Lists the waiting suggestions line by line (what the pack says now, what the players saw, what they suggest and
+   how many networks suggested it) and writes them to pc\\lines\\fixes.json.
+5. The good ones (as suggested or reworded) go into a translations file and `add` (step 3); then
+   py pc\\pack_tool.py fixes-done --taken ID... --rejected ID...
+   so they are not offered again.
+
 --frames: for sessions before the line log, pc\\frames\\ (the frame log) is read again.
 publish NAME: uploads pc\\packs\\NAME.json to the pack server (needs pack_server and pool_admin_token in config.json),
 so other PCs get it with their next pack update.
@@ -88,8 +96,13 @@ POOL_SCENE = 40  # pool lines have no time: they come in groups of this many, in
 
 def hand_pack(game_title: str, names: list[str] | None) -> Pack | None:
     """The hand-made packs only (pc/packs and the shipped ones), not the server's pool packs: a line Gemma translated
-    is still pending here, so it gets a proper translation."""
-    return Pack.load(game_title, names, [d for d in paths.pack_dirs() if d != paths.SERVER_PACKS])
+    is still pending here, so it gets a proper translation. Not this PC's own corrections (Düzelt) either: they reach
+    the pack through `fixes` like everyone's."""
+    return Pack.load(game_title, names, hand_dirs())
+
+
+def hand_dirs() -> list[Path]:
+    return [d for d in paths.pack_dirs() if d not in (paths.SERVER_PACKS, paths.CORRECTIONS)]
 
 
 def skipped_keys(game_title: str, names: list[str] | None = None) -> set[str]:
@@ -97,7 +110,7 @@ def skipped_keys(game_title: str, names: list[str] | None = None) -> set[str]:
     "skipped" list of the game's hand-made pack files, so they are not offered again."""
     dest = {M.text_key(a) for a in [game_title, *(names or [])] if a}
     out: set[str] = set()
-    for f in Pack.files([d for d in paths.pack_dirs() if d != paths.SERVER_PACKS]):
+    for f in Pack.files(hand_dirs()):
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -260,6 +273,29 @@ def add(filename: Path, game_title: str, names: list[str]) -> Path:
     return dest
 
 
+FIXES = paths.LINES_DIR / "fixes.json"
+
+
+def review_fixes(rows: list[dict], pack_: Pack | None) -> list[dict]:
+    """Players' suggestions (pack_server.admin_fixes) per line: what the hand-made pack says now, what the players
+    saw and what they suggest (with how many networks suggested the same), most suggested lines first."""
+    by_key: dict[str, dict] = {}
+    for r in rows:
+        f = by_key.setdefault(r["key"], {"ids": [], "en": r["en"], "current": None, "shown": [], "suggestions": {}})
+        f["ids"].append(int(r["id"]))
+        if r["shown"] not in f["shown"]:
+            f["shown"].append(r["shown"])
+        s = f["suggestions"].setdefault(r["tr"], {"tr": r["tr"], "n": 0, "trusted": False})
+        s["n"] += 1
+        s["trusted"] = s["trusted"] or bool(r.get("trusted"))
+    out = []
+    for f in by_key.values():
+        f["current"] = pack_.lookup(f["en"]) if pack_ else None
+        f["suggestions"] = sorted(f["suggestions"].values(), key=lambda s: -s["n"])
+        out.append(f)
+    return sorted(out, key=lambda f: (-sum(s["n"] for s in f["suggestions"]), min(f["ids"])))
+
+
 def admin_token(name: str) -> None:
     """A new admin token for this PC: put into the Worker as the secret ADMIN_TOKEN_<NAME> (through wrangler's stdin)
     and into config.json (encrypted with DPAPI). The token is never printed. Deleting that secret shuts this PC out."""
@@ -302,6 +338,10 @@ def main() -> None:
     at = sub.add_parser("admin-token", help="bu bilgisayara kendi yönetici anahtarını üret: sunucuya ADMIN_TOKEN_<AD> "
                                             "olarak yükler, config'e şifreli yazar (wrangler login gerekir)")
     at.add_argument("name", help="bilgisayarın adı, ör. HAVUZ")
+    sub.add_parser("fixes", help="oyuncuların düzeltme önerilerini satır satır listele (pc/lines/fixes.json)")
+    fd = sub.add_parser("fixes-done", help="düzeltme önerilerini işaretle: pakete alınanlar ve reddedilenler")
+    fd.add_argument("--taken", type=int, nargs="*", default=[], help="pakete alınan önerilerin id'leri")
+    fd.add_argument("--rejected", type=int, nargs="*", default=[], help="reddedilen önerilerin id'leri")
     args = ap.parse_args()
     if args.cmd == "admin-token":
         admin_token(args.name)
@@ -331,6 +371,31 @@ def main() -> None:
         print(f"Eklendi: {dest}  ({len(json.loads(dest.read_text(encoding='utf-8'))['lines'])} satır)")
         return
     names = glossary.names if glossary else None
+    if args.cmd == "fixes":
+        import pack_server
+
+        fixes = review_fixes(pack_server.admin_fixes(cfg, game_title), hand_pack(game_title, names))
+        FIXES.parent.mkdir(exist_ok=True)
+        FIXES.write_text(json.dumps({"game": game_title, "fixes": fixes}, ensure_ascii=False, indent=1) + "\n",
+                         encoding="utf-8")
+        for f in fixes:
+            print(f"\n== id {', '.join(map(str, f['ids']))}")
+            print(f"EN:       {f['en']}")
+            print(f"Pakette:  {f['current'] or '(yok)'}")
+            print(f"Görülen:  {' | '.join(f['shown'])}")
+            for s in f["suggestions"]:
+                print(f"Öneri:    {s['tr']}   ({s['n']} ağ{', bizim PC' if s['trusted'] else ''})")
+        print(f"\n{len(fixes)} satır için {sum(len(f['ids']) for f in fixes)} öneri -> {FIXES}", file=sys.stderr)
+        return
+    if args.cmd == "fixes-done":
+        import pack_server
+
+        if args.taken:
+            pack_server.admin_set_fix_state(cfg, args.taken, 1)
+        if args.rejected:
+            pack_server.admin_set_fix_state(cfg, args.rejected, 2)
+        print(f"İşaretlendi: {len(args.taken)} pakete alındı, {len(args.rejected)} reddedildi.")
+        return
     if args.cmd == "prune-pool":
         drop = []
         if args.file:
