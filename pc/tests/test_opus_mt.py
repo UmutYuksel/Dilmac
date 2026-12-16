@@ -88,7 +88,8 @@ class EngineTest(unittest.TestCase):
             out, source = tr.translate("Ugh, fuck, fine! Asshole...")
         self.assertEqual(source, "Bilgisayar")
         self.assertEqual(fake.calls, [["Ugh, fuck, fine!", "Asshole..."]])  # one batch, each sentence on its own
-        self.assertEqual(out, "<Ugh, fuck, fine!> <Asshole...>")
+        # "Asshole..." has a ready translation (slang.py) that wins over the model's
+        self.assertEqual(out, "<Ugh, fuck, fine!> Göt herif...")
         self.assertEqual(tr.cache, {})
 
     def test_failure_falls_back_to_google(self):

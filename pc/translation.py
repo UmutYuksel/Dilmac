@@ -444,11 +444,14 @@ class Translator:
 
         Every sentence goes on its own (one batch), then the chunk is joined again: given "Ugh, fuck, fine! Asshole..."
         or "Yeah! What?" in one piece the model dropped a sentence (18 of 120 multi-sentence lines on 2026-11-26;
-        sentence by sentence none, and chrF against the pack 55.4 -> 57.6, Gemma 56.3)."""
+        sentence by sentence none, and chrF against the pack 55.4 -> 57.6, Gemma 56.3).
+        Swearing the model softened or dropped is put back sentence by sentence (slang.py)."""
         import opus_mt
+        import slang
 
         pieces = [M.split_sentences(c) or [c] for c in chunks]
-        flat = opus_mt.model().translate([s for p in pieces for s in p])
+        en = [s for p in pieces for s in p]
+        flat = [slang.fix_sentence(e, t) for e, t in zip(en, opus_mt.model().translate(en))]
         out, i = [], 0
         for p in pieces:
             out.append(" ".join(t for t in flat[i:i + len(p)] if t))
@@ -537,4 +540,6 @@ class Translator:
         out = "".join(seg[0] for seg in data[0] if seg and seg[0]).strip()
         if not out:
             raise RuntimeError("Google Çeviri boş yanıt verdi")
-        return out
+        import slang
+
+        return slang.fix(text, out)  # Google softens swearing too ("Oh, shit." -> "Kahretsin.")
