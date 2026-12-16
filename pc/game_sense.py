@@ -11,6 +11,13 @@ not given to the shared pool under any game: a game remembered from the last ses
 They are held (Held) and get the game once it is sure, but only those of the current reading run: switching games on
 the PS5 leaves a pause of more than GAP_S without subtitles, so a line read before such a pause may be another game's
 (2026-12-09: GTA VI, then AC Origins without a pack, then GTA VI again gave 181 AC Origins lines to the GTA VI pool).
+
+A game recognized from the lines is checked again in every reading run when the game's voices can be heard: the run's
+lines and clips are held until the run shows it is still that game (one of its pack's lines, or RUN_VOICES lines in the
+voice of one of its characters). Before, a switch to a game without a pack was noticed only after ~20 lines ("unsure"),
+and those lines went to the old game's pool. Without the voices the check is not made: on 2026-11-24..26 (GTA VI, its
+lines left out of the pack run by run, as a player meets a mission the first time) the pack's lines alone confirmed only
+49% of the lines, with the voices 84%.
 """
 from __future__ import annotations
 
@@ -33,6 +40,8 @@ OCR_MIN = 8           # the OCR key is used from this length (a short piece coul
 GAP_S = 60.0          # no line read this long: a new reading run (a game switch always makes such a pause)
 RUN_SLACK_S = 10.0    # a clip starts a moment before its line was sent: this much before the run still counts
 HELD_MAX = 3000       # held lines and clips at most; the oldest is written without a game beyond it
+RUN_VOICES = 2        # lines in a character's voice that keep the game in a new reading run...
+RUN_VOICE_SIM = 0.5   # ...each at least this close (the recognizer's own bar, 0.42, claims ~5% of pedestrians)
 # Only a line this long tells the game: "Let's go.", "Hey girls!", "What are you doing?" are in every game's script, so
 # with GTA VI the only game with a pack, AC Origins' common lines would make it GTA VI.
 MIN_WORDS, MIN_CHARS = 5, 24
@@ -100,12 +109,17 @@ class PackIndex:
 
 class GameSense:
     """The game of this translation session. note() each read line; it returns what changed:
-    "recognized" (a game is known now, or another one), "confirmed" (the remembered game was right), "unsure" (the
-    game recognized from the lines got none of its lines for a while: maybe another game without a pack is played now;
-    it stays loaded but its lines are held back from the pool), "dropped" (another game's lines come instead) or None.
+    "recognized" (a game is known now, or another one), "confirmed" (the remembered game was right), "continued" (a
+    new reading run is still the recognized game), "unsure" (the game recognized from the lines got none of its lines
+    for a while: maybe another game without a pack is played now; it stays loaded but its lines are held back from the
+    pool), "dropped" (another game's lines come instead) or None. heard() does the same for a line said in the voice
+    of one of the game's characters.
 
     source: where the game comes from: "user" (chosen; never changed by the lines), "lines" (recognized), "remembered"
-    (the last session's game, not sure yet) or None (unknown)."""
+    (the last session's game, not sure yet) or None (unknown).
+
+    hears: the game's voices can be recognized (the app sets it while the game audio comes and the recognizer has
+    profiles); only then is a game recognized from the lines checked again in each reading run."""
 
     def __init__(self, index: PackIndex, game: str = "", chosen: bool = False, clock=time.monotonic):
         self.index = index
@@ -121,11 +135,16 @@ class GameSense:
         self.asked = False
         self.last_note: float | None = None
         self.run_since = self.started   # when the current reading run began (see in_run)
+        self.hears = False
+        self.run_ok = True              # the current reading run is known to be the game (see pool_game)
+        self.run_voices = 0
 
     def note(self, text: str) -> str | None:
         now = self.clock()
         if self.last_note is None or now - self.last_note >= GAP_S:
             self.run_since = now
+            # A pause long enough for a game switch: a recognized game is checked again (with the voices to tell).
+            self.run_ok, self.run_voices = not (self.hears and self.source == "lines"), 0
         self.last_note = now
         if self.source == "user":
             return None
@@ -135,13 +154,17 @@ class GameSense:
             self.own_at = now
             self.others.clear()
             if not self.sure and self.recent.count(g) >= THRESHOLD:
-                self.sure, self.source = True, "lines"
+                self.sure, self.source, self.run_ok = True, "lines", True
                 return "confirmed"
+            if self.sure and not self.run_ok:
+                self.run_ok = True
+                return "continued"
             return None
         if g is not None and self.recent.count(g) >= THRESHOLD:
             self.key, self.title, self.sure, self.source = g, self.index.title(g) or g, True, "lines"
             self.own_at = now
             self.others.clear()
+            self.run_ok = True
             return "recognized"
         if self.key is None:
             return None
@@ -159,12 +182,33 @@ class GameSense:
             return "unsure"
         return None
 
+    def set_hears(self, on: bool) -> str | None:
+        """The game audio comes and the recognizer has profiles (on), or not. Without the voices a reading run waiting
+        for them is let through as before the check ("continued")."""
+        self.hears = on
+        if not on and self.sure and not self.run_ok:
+            self.run_ok = True
+            return "continued"
+        return None
+
+    def heard(self, similarity: float) -> str | None:
+        """A line said in the voice of one of the loaded game's characters (the recognizer's speaker()): "continued"
+        when it keeps the game in the current reading run."""
+        if not self.sure or self.run_ok or similarity < RUN_VOICE_SIM:
+            return None
+        self.run_voices += 1
+        if self.run_voices < RUN_VOICES:
+            return None
+        self.run_ok = True
+        return "continued"
+
     def choose(self, title: str) -> None:
         """The user said which game it is (asked, or picked on the main screen): kept for the session."""
         self.title = title.strip() or None
         self.key = game_key(title) or None
         self.source = "user" if self.key else None
         self.sure = self.key is not None
+        self.run_ok = True
         self.own_at = self.clock()
         self.others.clear()
         self.asked = True
@@ -189,8 +233,8 @@ class GameSense:
 
     @property
     def pool_game(self) -> str:
-        """The game the shared pool gets the lines under: only a game known for sure."""
-        return self.title if self.sure and self.title else ""
+        """The game the shared pool gets the lines under: only a game known for sure, in this reading run too."""
+        return self.title if self.sure and self.title and self.run_ok else ""
 
 
 @dataclass
@@ -251,7 +295,7 @@ class Held:
             self._give(it, "")
         lines = sum(it.pool is not None for it in old)
         if lines:
-            self.log(f"Oyun belli olmadan okunan {lines} satır havuza gönderilmedi: o sırada başka bir oyun "
+            self.log(f"Oyunu doğrulanamayan {lines} satır havuza gönderilmedi: o sırada başka bir oyun "
                      "oynanmış olabilir.")
 
     def settle(self, game: str, sense: GameSense) -> int:

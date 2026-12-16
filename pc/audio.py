@@ -337,6 +337,11 @@ class SpeakerRecognizer:
         n = float(np.linalg.norm(v))
         return v / n if n > 0 else None
 
+    def ready(self, min_samples: int = MIN_PROFILE_SAMPLES) -> bool:
+        """Some character's profile takes part in decisions (speaker() can name someone)."""
+        with self._lock:
+            return any(p["n"] >= min_samples for p in self._decision_profiles().values())
+
     def speaker(self, v, min_samples: int = MIN_PROFILE_SAMPLES) -> tuple[str | None, float, float]:
         """(character, similarity, margin over the second). Character is None if not sure. Profiles with fewer than
         min_samples clips are ignored."""

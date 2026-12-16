@@ -780,9 +780,9 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
         """What the read lines (or the user) said about the game."""
         if event is None:
             return
-        if event in ("recognized", "confirmed", "chosen") and sense.pool_game:
+        if event in ("recognized", "confirmed", "continued", "chosen") and sense.pool_game:
             n = held.settle(sense.pool_game, sense)
-            if n:
+            if n and event != "continued":  # "continued": a new reading run of the same game, many times a session
                 log(f"Oyun belli olana kadar bekletilen {n} satır {sense.pool_game} için havuza eklendi.")
             if not cfg.get("game_mode", "auto") == "manual":
                 remember_game(sense.title or "")
@@ -1139,6 +1139,7 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
                     voice_speaker, similarity, margin = recognizer.speaker(v)
                     if voice_speaker:
                         paint(voice_speaker, similarity, margin, False)
+                        game_event(sense.heard(similarity))  # one of the game's characters: still this game
             await asyncio.sleep(max(0.0, t_first + CLIP_AFTER - time.monotonic()) + 0.3)
             if recognizer is not None and not known and not voice_speaker:
                 # Second chance with the longer clip (more speech, fewer undecided lines); the color comes later.
@@ -1147,13 +1148,16 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
                     voice_speaker, similarity, margin = recognizer.speaker(v)
                     if voice_speaker:
                         paint(voice_speaker, similarity, margin, True)
+                        game_event(sense.heard(similarity))
             pcm, channels, rate = audio_buffer.segment(t_first - CLIP_BEFORE, t_first + CLIP_AFTER)
             mono = await asyncio.to_thread(S.mono16k, pcm, channels, rate)
             if len(mono) < (CLIP_BEFORE + CLIP_AFTER) * S.TARGET_RATE:  # less than half of what was expected: no audio arrives
+                game_event(sense.set_hears(False))  # the reading run cannot be checked by the voices: not held for it
                 if not audio_state["geldi"] and not audio_state["uyarildi"]:
                     audio_state["uyarildi"] = True
                     log("PS5'ten ses gelmiyor; konuşanı sesten tanıma çalışmayacak.")
                 return
+            game_event(sense.set_hears(recognizer is not None and recognizer.ready()))
             if not audio_state["geldi"]:
                 audio_state["geldi"] = True
                 log(f"Oyunun sesi de alınıyor ({rate} Hz, {channels} kanal); replik başına ses parçası kaydediliyor. "
