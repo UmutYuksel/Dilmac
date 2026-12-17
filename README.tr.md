@@ -144,6 +144,20 @@ ekleyip gönder. Kendiliğinden hiçbir yere gitmez.
   güncelleme yalnız sen tıklayınca kurulur. Bilgisayardaki çeviri modeli bir kez Hugging Face'ten indirilir.
 - Kurulum bunları bir şey kurmadan önce gösterir.
 
+## Oyun metinleri ve hak sahipleri
+
+- Dilmaç hiçbir oyunun metnini içermez. Oyuncunun kendi ekranındaki altyazıları, sahip olduğu ve oynadığı oyundan
+  okur ve çevirir.
+- Çeviri paketleri oynarken okunan satırlardan oluşur; oyun dosyalarından ya da sızdırılmış metinlerden hiçbir şey
+  alınmaz. Uygulamaya giden paketlerde İngilizce yoktur: her satır, Türkçe çevirisinin yanında bir karma değeridir;
+  paket, oyun ekranda olmadan bir işe yaramaz.
+- Diyaloglar, adlar ve markalar sahiplerinindir. Dilmaç ücretsiz ve ticari olmayan bir projedir; Sony ya da herhangi
+  bir oyun yayıncısıyla bağlantısı yoktur.
+- **Kaldırma:** Bir oyunun hak sahibiyseniz ve çevirilerinin kaldırılmasını istiyorsanız
+  [bir issue açın](https://github.com/UmutYuksel/Dilmac/issues/new). O oyunun paketleri paket sunucusundan ve bir
+  sonraki sürümden çıkarılır, onun için toplanan satırlar silinir. Uygulama indirdiği paketleri bir sonraki
+  açılışında siler; uygulamayla gelen kopya bir sonraki güncellemeyle gider.
+
 ## Kod imzalama (Code signing policy)
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
