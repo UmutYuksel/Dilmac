@@ -269,6 +269,31 @@ class HeldTest(unittest.TestCase):
         self.assertEqual(self.pool_of("Some brand new"), ["Grand Theft Auto VI"] * 4)
         self.assertIsNone(s.heard(0.9))                            # once a run
 
+    def test_a_long_mission_in_the_characters_voices_stays_the_game(self):
+        """None of its lines in the pack: the voices keep it from turning unsure after READ_WINDOW lines."""
+        s = self.gta_heard()
+        self.clock.t += 2 * G.GAP_S
+        events = []
+        for i in range(40):
+            events.append(self.read(s, f"Some brand new mission line number {i}"))
+            event = s.heard(0.7)
+            self.settle(s, event)
+            events.append(event)
+        self.assertNotIn("unsure", events)
+        self.assertEqual(len(self.pool_of("Some brand new")), 40)
+
+    def test_voices_make_an_unsure_game_sure_again(self):
+        s = self.gta_heard()
+        self.clock.t += 2 * G.GAP_S
+        s.set_hears(False)
+        events = [self.read(s, f"Some brand new mission line number {i}") for i in range(30)]
+        self.assertIn("unsure", events)
+        self.assertIsNone(s.heard(0.7))
+        event = s.heard(0.7)
+        self.assertEqual(event, "confirmed")
+        self.settle(s, event)
+        self.assertEqual((s.sure, s.confirmed_by), (True, "voices"))
+
     def test_a_run_never_shown_to_be_the_game_is_kept_from_the_pool(self):
         s = self.gta_heard()
         self.clock.t += 2 * G.GAP_S
