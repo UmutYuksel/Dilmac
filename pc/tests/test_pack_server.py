@@ -221,6 +221,21 @@ class SyncTest(unittest.TestCase):
             with self.assertRaises(S.ServerError):
                 S.publish_pack({**CFG, "pool_admin_token": "t"}, "gta6", {"lines": {}})
 
+    def test_unpublish(self):
+        sent = []
+
+        def fake(base, method, path, **kw):
+            sent.append((method, path, kw["admin"]))
+            return (200, {}, b'{"ok": true}') if path.endswith("/gta6") else (400, {}, b"bad id")
+
+        with mock.patch.object(S, "request", side_effect=fake):
+            S.unpublish_pack({**CFG, "pool_admin_token": "t"}, "gta6")
+            with self.assertRaises(S.ServerError):
+                S.unpublish_pack({**CFG, "pool_admin_token": "t"}, "Bad Id")
+        self.assertEqual(sent[0], ("DELETE", "/v1/admin/packs/gta6", "t"))
+        with self.assertRaises(S.ServerError):
+            S.unpublish_pack(CFG, "gta6")  # no admin token
+
     def test_http_only_for_this_pc(self):
         self.assertIsNone(S.settings({"pack_server": "http://example.test", "pack_secret": "k"}))
         self.assertIsNotNone(S.settings({"pack_server": "http://127.0.0.1:8799", "pack_secret": "k"}))
