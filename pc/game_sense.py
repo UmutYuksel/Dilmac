@@ -138,6 +138,7 @@ class GameSense:
         self.hears = False
         self.run_ok = True              # the current reading run is known to be the game (see pool_game)
         self.run_voices = 0
+        self.confirmed_by = ""          # what made the game sure last: "lines" or "voices"
 
     def note(self, text: str) -> str | None:
         now = self.clock()
@@ -154,7 +155,7 @@ class GameSense:
             self.own_at = now
             self.others.clear()
             if not self.sure and self.recent.count(g) >= THRESHOLD:
-                self.sure, self.source, self.run_ok = True, "lines", True
+                self.sure, self.source, self.run_ok, self.confirmed_by = True, "lines", True, "lines"
                 return "confirmed"
             if self.sure and not self.run_ok:
                 self.run_ok = True
@@ -192,15 +193,24 @@ class GameSense:
         return None
 
     def heard(self, similarity: float) -> str | None:
-        """A line said in the voice of one of the loaded game's characters (the recognizer's speaker()): "continued"
-        when it keeps the game in the current reading run."""
-        if not self.sure or self.run_ok or similarity < RUN_VOICE_SIM:
+        """A line said in the voice of one of the loaded game's characters (the recognizer's speaker()). From RUN_VOICES
+        such lines in a reading run on, each counts like one of the game's pack lines: it keeps the game in the run
+        ("continued"), makes a game that turned unsure sure again ("confirmed"), and keeps a mission none of whose
+        lines is in the pack from turning the game unsure after READ_WINDOW lines (found in review of PR #3)."""
+        if self.key is None or self.source == "user" or similarity < RUN_VOICE_SIM:
             return None
         self.run_voices += 1
         if self.run_voices < RUN_VOICES:
             return None
-        self.run_ok = True
-        return "continued"
+        self.own_at = self.clock()
+        self.others.clear()
+        if not self.sure:
+            self.sure, self.source, self.run_ok, self.confirmed_by = True, "lines", True, "voices"
+            return "confirmed"
+        if not self.run_ok:
+            self.run_ok = True
+            return "continued"
+        return None
 
     def choose(self, title: str) -> None:
         """The user said which game it is (asked, or picked on the main screen): kept for the session."""

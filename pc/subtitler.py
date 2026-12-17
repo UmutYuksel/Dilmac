@@ -789,7 +789,8 @@ async def _play(cfg: dict, notify, shared: dict) -> str:
         if event == "recognized":
             log(f"Oyun okunan satırlardan tanındı: {sense.title}.")
         elif event == "confirmed":
-            log(f"Oyun doğrulandı: {sense.title} (okunan satırlar paketinde).")
+            log(f"Oyun doğrulandı: {sense.title} ("
+                + ("karakterlerin sesinden" if sense.confirmed_by == "voices" else "okunan satırlar paketinde") + ").")
         elif event == "unsure":
             log(f"Bir dakikadır {sense.title} paketinden satır gelmiyor; oyun değişmiş olabilir. "
                 "Satırlar oyun belli olana kadar havuza gönderilmiyor.")
