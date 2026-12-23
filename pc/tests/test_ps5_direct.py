@@ -363,6 +363,61 @@ class PacketLossTest(unittest.TestCase):
         self.assertEqual(track.resolution, "1080p")
 
 
+class FakeDll:
+    """Stands in for chiaki_bridge.dll: every session connects, sends one frame, then goes silent."""
+
+    def __init__(self, track):
+        self.track, self.opened, self.closed = track, 0, 0
+
+    def kp_session_open(self, *args):
+        self.opened += 1
+        self.track._on_event(1, 0, b"", None)
+        self.track._on_frame(b"x", 1, 0, None)
+        return 1
+
+    def kp_session_close(self, ptr):
+        self.closed += 1
+
+    def kp_request_keyframe(self, ptr):
+        pass
+
+
+class StallTest(unittest.TestCase):
+    """The PS5 drops off the network without a goodbye: chiaki reports no end, the stream must reconnect by itself."""
+
+    def test_silent_session_ends_and_reconnects(self):
+        lines = []
+        track = D.PS5Stream("192.0.2.1", log=lines.append)
+        dll = FakeDll(track)
+        waits = []
+
+        def wait(seconds):  # the pause between two sessions; stop after the third session
+            waits.append(seconds)
+            if dll.opened >= 3:
+                track._stop_event.set()
+
+        with mock.patch.object(D, "bridge", return_value=dll), mock.patch.object(D, "Decoder"), \
+                mock.patch.object(D, "paired_ps5", return_value={"regist_key": "00", "rp_key": "00"}), \
+                mock.patch.object(track, "_wake"), mock.patch.object(D, "STALL_S", 0.1), \
+                mock.patch.object(track._stop_event, "wait", wait):
+            track._run()
+        self.assertEqual((dll.opened, dll.closed), (3, 3))
+        self.assertEqual(waits, [3.0, 3.0, 3.0])  # each session connected, so the pause does not grow
+        self.assertEqual(sum("Görüntü kesildi" in s for s in lines), 3)
+
+    def test_when_it_counts_as_stalled(self):
+        track = D.PS5Stream("192.0.2.1", log=lambda s: None)
+        track._last_data = time.monotonic() - D.STALL_S - 1
+        self.assertFalse(track._stalled())  # not connected yet
+        track.status = "connected"
+        self.assertTrue(track._stalled())
+        track.prohibited = True  # a screen the PS5 does not stream: more patience
+        self.assertFalse(track._stalled())
+        track.prohibited = False
+        track._on_frame(b"x", 1, 0, None)  # data arrives again
+        self.assertFalse(track._stalled())
+
+
 class MainLoopTest(unittest.TestCase):
     """run() in direct mode does not look for a window, it reads the PS5 stream's frame."""
 

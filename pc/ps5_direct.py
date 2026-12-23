@@ -46,6 +46,8 @@ LOSS_WINDOW = 30         # seconds between packet-loss summaries
 LOSS_LOG_MIN = 10        # damaged-frame reports in a window worth a summary line
 LOSS_LOWER = 60          # ...and enough to count towards dropping to 720p
 LOSS_LOWER_WINDOWS = 2   # windows in a row over LOSS_LOWER before the stream drops to 720p
+STALL_S = 10.0           # connected but no video data for this long: the connection is dead, reconnect
+STALL_PROHIBITED_S = 60.0  # ...while the PS5 shows a screen it does not stream (it may pause the video then)
 IN_USE = "already in use"
 IN_USE_WAIT = 15.0       # seconds to wait after "Remote is already in use"
 
@@ -400,6 +402,7 @@ class PS5Stream:
         self._session_ptr = None
         self._bad_windows = 0  # loss windows in a row over LOSS_LOWER (see _loss_report)
         self._lower_now = False
+        self._last_data = 0.0  # when the last video data arrived (or the session connected), see _stalled
         # the ctypes callbacks must be kept alive as long as the object lives
         self._frame_cb = _FRAME_CB(self._on_frame)
         self._event_cb = _EVENT_CB(self._on_event)
@@ -433,6 +436,7 @@ class PS5Stream:
     # -------------------------------------------------------- called from chiaki's threads
 
     def _on_frame(self, buf, length, lost, user) -> int:
+        self._last_data = time.monotonic()
         decoder = self._decoder
         if decoder is None:
             return 1
@@ -450,6 +454,7 @@ class PS5Stream:
 
     def _on_event(self, kind, code, txt, user) -> None:
         if kind == 1:
+            self._last_data = time.monotonic()
             self.status, self.err = "connected", ""
             self.log(f"PS5'e doğrudan bağlandı ({self.host}, {self.resolution}).")
         elif kind == 2:
@@ -488,6 +493,12 @@ class PS5Stream:
             self.resolution = "720p"
             self._lower_now = True
 
+    def _stalled(self) -> bool:
+        """Connected, but the video data has stopped. chiaki does not notice when the PS5 drops off the network
+        without saying goodbye: it reports no end, and the stream would stay "connected" for good."""
+        limit = STALL_PROHIBITED_S if self.prohibited else STALL_S
+        return self.status == "connected" and time.monotonic() - self._last_data > limit
+
     def _run(self) -> None:
         backoff = 3.0
         while not self._stop_event.is_set():
@@ -498,6 +509,8 @@ class PS5Stream:
             except PS5Error as e:
                 self.err = str(e)
                 self.log(f"PS5 bağlantısı: {e}")
+                if self.status == "connected":
+                    backoff = 3.0  # this session did connect: earlier failures no longer count
                 if IN_USE in str(e).lower():
                     # the PS5 still holds the previous session for a few seconds: asking again at once only repeats
                     # this error
@@ -549,6 +562,7 @@ class PS5Stream:
             return
         self._ended.clear()
         self._reason = ""
+        self.prohibited = False
         self._decoder = Decoder("h264")
         err = ctypes.c_int(0)
         ptr = dll.kp_session_open(self.host.encode(), bytes.fromhex(p["regist_key"]), bytes.fromhex(p["rp_key"]), 1,
@@ -561,8 +575,12 @@ class PS5Stream:
         take_damaged()  # the count starts with this session
         self._bad_windows, self._lower_now = 0, False
         next_report = time.monotonic() + LOSS_WINDOW
+        stalled = False
         try:
             while not self._stop_event.is_set() and not self._ended.wait(0.5):
+                if self._stalled():
+                    stalled = True
+                    break
                 c = self._decoder
                 # Connected but no frame decodes (the first keyframe was missed): ask for a new one now and then.
                 if (self.status == "connected" and c is not None and c.frame_count == 0
@@ -583,6 +601,8 @@ class PS5Stream:
         if self._lower_now:
             self._lower_now = False
             return True
+        if stalled:
+            raise PS5Error("Görüntü kesildi (PS5'ten veri gelmiyor); yeniden bağlanılıyor.")
         if not self._stop_event.is_set():
             reason = self._reason or "PS5 bağlantıyı kapattı"
             if "remote" in reason.lower() and "use" in reason.lower():
