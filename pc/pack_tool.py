@@ -334,6 +334,10 @@ def main() -> None:
     pp.add_argument("file", type=Path, nargs="?", help='çeviri dosyası; içindeki "drop": [İngilizce satırlar] atılır')
     pb = sub.add_parser("publish", help="pc/packs/<ad>.json'u paket sunucusuna yükle (yönetici anahtarıyla)")
     pb.add_argument("name", help="paket dosyasının adı, ör. gta6")
+    pu = sub.add_parser("unpublish", help="paketi sunucudan kaldır (uygulamalar bir sonraki paket kontrolünde siler); "
+                                          "hak sahibinin kaldırma isteği için")
+    pu.add_argument("name", help="sunucudaki paket adı, ör. gta6, pool-grand-theft-auto-vi, "
+                                 "voices-grand-theft-auto-vi")
     sub.add_parser("keygen", help="bu bilgisayarın paket imza anahtarını üret (yoksa) ve açık anahtarını yaz")
     at = sub.add_parser("admin-token", help="bu bilgisayara kendi yönetici anahtarını üret: sunucuya ADMIN_TOKEN_<AD> "
                                             "olarak yükler, config'e şifreli yazar (wrangler login gerekir)")
@@ -356,6 +360,12 @@ def main() -> None:
         return
 
     cfg = A.load_config()
+    if args.cmd == "unpublish":
+        import pack_server
+
+        pack_server.unpublish_pack(cfg, args.name)
+        print(f"Kaldırıldı: {args.name}. Uygulamalar bir sonraki paket kontrolünde (en geç 10 dakikada) siler.")
+        return
     glossary, lexicon = A.make_parts(cfg)
     game_title = glossary.game_title if glossary else cfg.get("game", "")
     if args.cmd == "publish":

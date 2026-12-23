@@ -772,3 +772,12 @@ def publish_pack(cfg: dict, pack_id: str, data: dict, title: str = "", auto: boo
             raise ServerError(f"Paket yüklenemedi (HTTP {status}): {body[:200].decode('utf-8', 'replace')}")
         pack = json.loads(body.decode("utf-8")).get("pack", {})
     return pack
+
+
+def unpublish_pack(cfg: dict, pack_id: str) -> None:
+    """Removes a pack from the server, both copies (admin token). The apps delete it at their next pack check
+    (sync_packs drops packs no longer listed). For a rights holder's removal request (README: Game text)."""
+    base, token = _admin(cfg)
+    status, _, body = request(base, "DELETE", f"/v1/admin/packs/{pack_id}", admin=token, timeout=30)
+    if status != 200:
+        raise ServerError(f"Paket kaldırılamadı (HTTP {status}): {body[:200].decode('utf-8', 'replace')}")

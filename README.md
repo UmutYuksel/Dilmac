@@ -148,6 +148,20 @@ The log is in the **Günlük** tab of the settings. **Sorun raporu hazırla** th
   update is installed only when you click. The on-PC translation model is downloaded once, from Hugging Face.
 - The setup shows this before it installs anything.
 
+## Game text and rights holders
+
+- Dilmaç ships no game's text. It reads the subtitles on the player's own screen, from a game they own and play, and
+  translates them.
+- The translation packs are made from lines read while playing; nothing comes from game files or leaked scripts. The
+  packs the app gets hold no English: each line is a hash next to its Turkish translation, so a pack is of no use
+  without the game on screen.
+- Dialogue, names and trademarks belong to their owners. Dilmaç is free and non-commercial, and it is not affiliated
+  with Sony or any game publisher.
+- **Removal:** if you hold the rights to a game and want its translations removed,
+  [open an issue](https://github.com/UmutYuksel/Dilmac/issues/new). We take the game's packs off the pack server and
+  out of the next release, and delete the lines collected for it. The app deletes the downloaded packs the next time
+  it starts; the copy shipped with it goes with the next update.
+
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
